@@ -7,7 +7,7 @@
   (:import [java.awt GraphicsEnvironment]
            [java.awt.event WindowEvent]
            [java.io IOException]
-           [javax.swing JOptionPane SwingUtilities Timer WindowConstants]))
+           [javax.swing JDialog JOptionPane SwingUtilities Timer WindowConstants]))
 
 (defn- with-temp-storage [test-fn]
   (let [directory (java.nio.file.Files/createTempDirectory
@@ -151,6 +151,46 @@
         (is (thrown? IOException (store/save-object! renamed)))
         (is (thrown? IOException (store/replace-object! original renamed)))
         (is (= [original other] (store/load-objects)))))))
+
+(deftest expanded-comment-edits-autosave-and-survive-restart
+  (when-not (GraphicsEnvironment/isHeadless)
+    (with-temp-storage
+      (fn []
+        (SwingUtilities/invokeAndWait
+         (bound-fn []
+           (let [create-ui gui/create-ui
+                 ui (atom nil)
+                 autosave-timer (atom nil)
+                 long-comment (apply str (repeat 40000 "x"))
+                 close! #(let [frame (:frame @ui)]
+                           (.dispatchEvent frame
+                                           (WindowEvent. frame WindowEvent/WINDOW_CLOSING)))]
+             (with-redefs-fn
+               {#'gui/create-ui #(reset! ui (create-ui))
+                #'main/create-autosave-timer #(reset! autosave-timer (Timer. 60000 nil))
+                #'gui/show-toast! (fn [_ _])}
+               (fn []
+                 (try
+                   (main/init-app)
+                   (.setText (:name-f @ui) "Testbostad")
+                   (.doClick (:save-btn @ui))
+                   (let [dialog (gui/create-comment-dialog (:frame @ui) (:comment-f @ui))
+                         editor (first (filter #(instance? javax.swing.JTextArea %)
+                                               (tree-seq #(instance? java.awt.Container %)
+                                                         #(seq (.getComponents ^java.awt.Container %))
+                                                         (.getContentPane ^JDialog dialog))))]
+                     (try
+                       (.setText ^javax.swing.JTextArea editor long-comment)
+                       (doseq [listener (.getActionListeners @autosave-timer)]
+                         (.actionPerformed listener nil))
+                       (is (= long-comment (:comment (first (store/load-objects)))))
+                       (finally (.dispose ^JDialog dialog))))
+                   (close!)
+                   (main/init-app)
+                   (is (= long-comment (.getText (:comment-f @ui))))
+                   (finally
+                     (when (some-> @ui :frame .isDisplayable)
+                       (close!)))))))))))))
 
 (deftest save-button-and-close-confirmation-persist-across-restarts
   (if (GraphicsEnvironment/isHeadless)

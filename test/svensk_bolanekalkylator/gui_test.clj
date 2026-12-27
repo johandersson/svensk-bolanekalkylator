@@ -7,7 +7,7 @@
   (:import [java.awt Container GraphicsEnvironment]
            [java.awt.datatransfer Clipboard DataFlavor]
            [java.awt.event ActionEvent WindowEvent]
-           [javax.swing JButton JComponent JFrame JLabel KeyStroke SwingUtilities Timer
+           [javax.swing JButton JComponent JDialog JFrame JLabel KeyStroke SwingUtilities Timer
             JTextArea JTextField WindowConstants]))
 
 (defn components [root]
@@ -21,14 +21,76 @@
        (map #(.getText ^JLabel %))
        set))
 
-(deftest comment-field-is-limited-to-4000-characters
+(deftest comment-field-is-limited-to-40000-characters
   (let [field (gui/limit-text-length! (JTextField.) gui/comment-max-length)]
-    (.setText field (apply str (repeat 4001 "a")))
-    (is (= 4000 (count (.getText field))))
-    (.select field 3998 4000)
+    (.setText field (apply str (repeat 40001 "a")))
+    (is (= 40000 (count (.getText field))))
+    (.select field 39998 40000)
     (.replaceSelection field "bbbb")
-    (is (= 4000 (count (.getText field))))
+    (is (= 40000 (count (.getText field))))
     (is (.endsWith (.getText field) "bb"))))
+
+(deftest expanded-comment-editor-works-with-the-form
+  (when-not (GraphicsEnvironment/isHeadless)
+    (SwingUtilities/invokeAndWait
+     (bound-fn []
+       (let [ui (gui/create-ui)
+             frame (:frame ui)
+             field (:comment-f ui)
+             open-btn (first (filter #(and (instance? JButton %)
+                                           (= "Öppna kommentar"
+                                              (.getText ^JButton %)))
+                                     (components (.getContentPane frame))))
+             long-comment (apply str (repeat 120 "En lång kommentarrad.\n"))]
+         (try
+           (is (some? open-btn))
+           (.setText field long-comment)
+           (doseq [size [820 940]]
+             (.setSize frame size size)
+             (.validate frame)
+             (is (>= (.getWidth ^JButton open-btn)
+                     (.width (.getPreferredSize ^JButton open-btn))))
+             (let [label (first (filter #(instance? JLabel %)
+                                        (components (.getParent ^JButton open-btn))))]
+               (is (>= (.getWidth ^JLabel label)
+                       (.width (.getPreferredSize ^JLabel label))))))
+           (doseq [close-method [:button :escape :window]]
+             (let [timer (Timer.
+                          50
+                          (reify java.awt.event.ActionListener
+                            (actionPerformed [_ _]
+                              (let [dialog (first (filter #(and (instance? JDialog %)
+                                                                (.isShowing ^JDialog %))
+                                                          (.getOwnedWindows frame)))
+                                    editor (first (filter #(instance? JTextArea %)
+                                                          (components (.getContentPane ^JDialog dialog))))
+                                    close-btn (first (filter #(and (instance? JButton %)
+                                                                   (= "Stäng" (.getText ^JButton %)))
+                                                             (components (.getContentPane ^JDialog dialog))))]
+                                (try
+                                  (is (.isResizable ^JDialog dialog))
+                                  (is (= (.getDocument field) (.getDocument ^JTextArea editor)))
+                                  (is (= long-comment (.getText ^JTextArea editor)))
+                                  (.setText ^JTextArea editor "Redigerad kommentar")
+                                  (is (= "Redigerad kommentar" (.getText field)))
+                                  (.setText ^JTextArea editor (apply str (repeat 40001 "x")))
+                                  (is (= 40000 (count (.getText field))))
+                                  (.setText ^JTextArea editor long-comment)
+                                  (case close-method
+                                    :button (.doClick ^JButton close-btn)
+                                    :escape (.actionPerformed
+                                             (.get (.getActionMap (.getRootPane ^JDialog dialog))
+                                                   "close-comment")
+                                             (ActionEvent. dialog ActionEvent/ACTION_PERFORMED "escape"))
+                                    :window (.dispatchEvent
+                                             ^JDialog dialog
+                                             (WindowEvent. dialog WindowEvent/WINDOW_CLOSING)))
+                                  (finally (.dispose ^JDialog dialog)))))))]
+               (.setRepeats timer false)
+               (.start timer)
+               (.doClick ^JButton open-btn)
+               (is (= long-comment (.getText field)))))
+           (finally (.dispose frame))))))))
 
 (deftest about-help-covers-every-major-function
   (let [titles (set (map first gui/about-help-sections))

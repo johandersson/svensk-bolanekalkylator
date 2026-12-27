@@ -16,6 +16,10 @@ visas i resultatfönstret, som förblir öppet.
 Flera bostadsobjekt kan sparas lokalt med adress, kommentar, annonslänk,
 inmatade värden och beräknat resultat. Sparade objekt kan sedan väljas och
 öppnas från programmets objektmeny.
+Med **Öppna kommentar** kan längre kommentarer läsas och redigeras i ett
+större fönster som går att ändra storlek på. Kommentaren kan innehålla högst
+40 000 tecken. Ändringarna görs direkt i
+objektets kommentar; fönstrets stängningsknapp sparar inte objektet separat.
 Objektnamn är det enda fältet som krävs för att spara. Du kan spara ett
 utkast med bara namnet. Ändringar i ett öppnat, sparat objekt autosparas inom fem
 sekunder. Om bolåneuppgifterna är ofullständiga eller ogiltiga sparas

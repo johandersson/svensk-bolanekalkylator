@@ -6,7 +6,7 @@
             Font Graphics2D GridLayout Insets Point Rectangle RenderingHints
             Toolkit Window]
            [java.awt.datatransfer StringSelection]
-           [java.awt.event InputEvent KeyEvent]
+           [java.awt.event InputEvent KeyEvent WindowAdapter]
            [java.net URI]
            [java.text NumberFormat]
            [java.util Locale]
@@ -17,7 +17,7 @@
             Timer WindowConstants JTabbedPane]
            [javax.swing.border AbstractBorder]
            [javax.swing.event DocumentListener HyperlinkEvent$EventType]
-           [javax.swing.text AbstractDocument DocumentFilter]))
+           [javax.swing.text AbstractDocument DocumentFilter PlainDocument]))
 
 (def background (Color. 246 248 252))
 (def surface Color/WHITE)
@@ -31,7 +31,7 @@
 (def red (Color. 220 38 38))
 (def red-hover (Color. 185 28 28))
 (def ui-font "Segoe UI")
-(def comment-max-length 4000)
+(def comment-max-length 40000)
 (def about-text-width 430)
 
 (defn- enable-antialiasing! [graphics]
@@ -135,6 +135,52 @@
     (.setForeground label-component text-secondary)
     (.add panel label-component))
   (.add panel component))
+
+(defn create-comment-dialog [^Window frame ^JTextArea comment-field]
+  (let [dialog (JDialog. frame "Kommentar" Dialog$ModalityType/APPLICATION_MODAL)
+        root (JPanel. (BorderLayout. 0 12))
+        heading (JLabel. "Kommentar (max 40 000 tecken)")
+        editor (JTextArea.)
+        scroll-pane (JScrollPane. editor)
+        actions (JPanel. (FlowLayout. FlowLayout/RIGHT 0 0))
+        close-btn (rounded-button "Stäng" blue blue-hover)
+        close-action (proxy [AbstractAction] []
+                       (actionPerformed [_] (.dispose dialog)))]
+    (.setDocument editor (.getDocument comment-field))
+    (.setFont editor (Font. ui-font Font/PLAIN 16))
+    (.setForeground editor text-primary)
+    (.setBackground editor surface)
+    (.setMargin editor (Insets. 12 14 12 14))
+    (.setLineWrap editor true)
+    (.setWrapStyleWord editor true)
+    (.setCaretPosition editor (.getCaretPosition comment-field))
+    (.setHorizontalScrollBarPolicy scroll-pane JScrollPane/HORIZONTAL_SCROLLBAR_NEVER)
+    (.setBorder scroll-pane (rounded-border border-color))
+    (.setFont heading (Font. ui-font Font/BOLD 16))
+    (.setForeground heading text-primary)
+    (.setBackground root background)
+    (.setBorder root (BorderFactory/createEmptyBorder 20 24 20 24))
+    (.setOpaque actions false)
+    (.setPreferredSize close-btn (Dimension. 100 42))
+    (.addActionListener close-btn close-action)
+    (.add actions close-btn)
+    (.add root heading BorderLayout/NORTH)
+    (.add root scroll-pane BorderLayout/CENTER)
+    (.add root actions BorderLayout/SOUTH)
+    (.setContentPane dialog root)
+    (.setDefaultCloseOperation dialog WindowConstants/DISPOSE_ON_CLOSE)
+    (.put (.getInputMap (.getRootPane dialog) JComponent/WHEN_IN_FOCUSED_WINDOW)
+          (KeyStroke/getKeyStroke KeyEvent/VK_ESCAPE 0) "close-comment")
+    (.put (.getActionMap (.getRootPane dialog)) "close-comment" close-action)
+    (.addWindowListener dialog
+                        (proxy [WindowAdapter] []
+                          (windowOpened [_] (.requestFocusInWindow editor))
+                          (windowClosed [_] (.setDocument editor (PlainDocument.)))))
+    (.setSize dialog (int (min 760 (* 0.85 (.getWidth frame))))
+              (int (min 700 (* 0.85 (.getHeight frame)))))
+    (.setMinimumSize dialog (Dimension. 400 300))
+    (.setLocationRelativeTo dialog frame)
+    dialog))
 
 (defn- escape-html [value]
   (str/escape value {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;"}))
@@ -282,7 +328,8 @@
    ["Spara och hantera objekt"
     (str "Spara flera bostäder med namn, adress, kommentar och annonslänk. "
          "Öppna, uppdatera eller radera objekt via menyn; ändringar i ett "
-         "öppnat objekt sparas automatiskt.")]
+         "öppnat objekt sparas automatiskt. Öppna kommentaren i ett större "
+         "fönster för att läsa och redigera längre texter.")]
    ["Resultat och jämförelse"
     (str "Öppna den detaljerade kalkylen för en tydlig kostnadsöversikt och "
          "kopiera den till urklipp. Växla mellan sparade objekt för att "
@@ -908,6 +955,9 @@
         address-f (JTextField.)
         comment-f (limit-text-length! (JTextArea. 2 30) comment-max-length)
         comment-scroll-pane (JScrollPane. comment-f)
+        comment-label-panel (JPanel. (BorderLayout. 8 0))
+        comment-label (JLabel. "Kommentar:" SwingConstants/LEFT)
+        comment-open-btn (rounded-button "Öppna kommentar" blue blue-hover)
         listing-url-f (JTextField.)
         listing-link (JEditorPane.)
         current-object-label (JLabel. "Öppet objekt: Nytt objekt"
@@ -953,6 +1003,18 @@
     (.setVerticalScrollBarPolicy
      comment-scroll-pane JScrollPane/VERTICAL_SCROLLBAR_AS_NEEDED)
     (.setBackground (.getViewport comment-scroll-pane) surface)
+    (.setOpaque comment-label-panel false)
+    (.setFont comment-label (Font. ui-font Font/PLAIN 13))
+    (.setForeground comment-label text-secondary)
+    (.setPreferredSize comment-open-btn (Dimension. 170 42))
+    (.setToolTipText comment-open-btn "Läs och redigera kommentaren i ett större fönster")
+    (.addActionListener
+     comment-open-btn
+     (reify java.awt.event.ActionListener
+       (actionPerformed [_ _]
+         (.setVisible (create-comment-dialog frame comment-f) true))))
+    (.add comment-label-panel comment-label BorderLayout/CENTER)
+    (.add comment-label-panel comment-open-btn BorderLayout/EAST)
     (.setEditable t-low-f false)
     (.setEditable t-high-f false)
     (.setFont extra-amort-cb (Font. ui-font Font/PLAIN 13))
@@ -992,7 +1054,8 @@
 
     (add-row! form "Objektnamn (krävs för att spara):" name-f)
     (add-row! form "Adress:" address-f)
-    (add-row! form "Kommentar (max 4 000 tecken):" comment-scroll-pane)
+    (.add form comment-label-panel)
+    (.add form comment-scroll-pane)
     (add-row! form "Annonsens webbadress:" listing-url-f)
     (add-row! form "Sparad länk:" listing-link)
     (add-row! form "Köpeskilling (kr):" p-price-f)
