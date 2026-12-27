@@ -16,6 +16,10 @@ visas i resultatfönstret, som förblir öppet.
 Flera bostadsobjekt kan sparas lokalt med adress, kommentar, annonslänk,
 inmatade värden och beräknat resultat. Sparade objekt kan sedan väljas och
 öppnas från programmets objektmeny.
+Varje objekt kan ha en JPEG- eller PNG-bild (högst 8 MB och 20 megapixlar).
+Välj, förhandsvisa eller ta bort bilden på huvudskärmen. Bilden lagras med
+objektet och påverkas inte om originalfilen flyttas; samma sparning och
+autosparning gäller som för objektets övriga uppgifter.
 Med **Öppna kommentar** kan längre kommentarer läsas och redigeras i ett
 större fönster som går att ändra storlek på. Kommentaren kan innehålla högst
 40 000 tecken. Ändringarna görs direkt i

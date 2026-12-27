@@ -315,6 +315,8 @@
   (doseq [[field-key object-key] field-keys]
     (restore-field! (get ui field-key) object object-key))
   (gui/show-link! (:listing-link ui) (:listing-url object))
+  (when-let [image-ui (:image ui)]
+    (gui/set-object-image! image-ui (:image-data object)))
 
   (when-let [value (:interest-slider-value object)]
     (.setValue (:rate-slider ui) (int value)))
@@ -341,6 +343,7 @@
               field-keys))
    {:interest-slider-value (.getValue (:rate-slider ui))
     :borrower-count (int (.getSelectedItem (:borrower-count-cb ui)))
+    :image-data (some-> ui :image :data deref)
     :extra-amortization? (.isSelected (:extra-amort-cb ui))}))
 
 (defn object-from-ui [ui calculation]
@@ -416,12 +419,18 @@
         autosave-timer   (create-autosave-timer)]
     (restore-kalp-settings! ui kalp-settings)
     (letfn [(activate-object! [object label persisted-object]
-              (restore-object! ui (merge new-object object))
-              (gui/show-current-object! ui label)
-              (reset! saved-object persisted-object)
-              (reset! failed-autosave-state nil)
-              (.setEnabled delete-btn (some? persisted-object))
-              (reset! saved-state (editable-state ui)))
+              (let [autosave-running? (.isRunning autosave-timer)]
+                (.stop autosave-timer)
+                (try
+                  (restore-object! ui (merge new-object object))
+                  (gui/show-current-object! ui label)
+                  (reset! saved-object persisted-object)
+                  (reset! failed-autosave-state nil)
+                  (.setEnabled delete-btn (some? persisted-object))
+                  (reset! saved-state (editable-state ui))
+                  (finally
+                    (when autosave-running?
+                      (.start autosave-timer))))))
             (save-current! [automatic?]
               (let [state (editable-state ui)
                     object-name (str/trim (:name state))]

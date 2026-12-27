@@ -4,10 +4,12 @@
             [gui :as gui]
             [main :as main]
             [storage :as store])
-  (:import [java.awt GraphicsEnvironment]
+  (:import [java.awt Container GraphicsEnvironment]
            [java.awt.event WindowEvent]
+           [java.awt.image BufferedImage]
            [java.io IOException]
-           [javax.swing JDialog JOptionPane SwingUtilities Timer WindowConstants]))
+           [javax.imageio ImageIO]
+           [javax.swing JButton JDialog JOptionPane SwingUtilities Timer WindowConstants]))
 
 (defn- with-temp-storage [test-fn]
   (let [directory (java.nio.file.Files/createTempDirectory
@@ -191,6 +193,115 @@
                    (finally
                      (when (some-> @ui :frame .isDisplayable)
                        (close!)))))))))))))
+
+(deftest object-images-save-preview-and-remove
+  (when-not (GraphicsEnvironment/isHeadless)
+    (with-temp-storage
+      (fn []
+        (let [file (io/file (.getParentFile (.getParentFile store/settings-file)) "image.png")
+              invalid-file (io/file (.getParentFile (.getParentFile store/settings-file)) "invalid.png")
+              picture (BufferedImage. 80 40 BufferedImage/TYPE_INT_RGB)]
+          (ImageIO/write picture "png" file)
+          (spit invalid-file "not an image")
+          (SwingUtilities/invokeAndWait
+           (bound-fn []
+             (let [create-ui gui/create-ui
+                   current-ui (atom nil)
+                   timer (atom nil)
+                   selected-file (atom file)
+                   errors (atom [])
+                   close! (fn []
+                            (let [frame (:frame @current-ui)]
+                              (.dispatchEvent frame
+                                              (WindowEvent. frame WindowEvent/WINDOW_CLOSING))))]
+               (with-redefs-fn
+                 {#'gui/create-ui #(reset! current-ui (create-ui))
+                  #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
+                  #'gui/choose-image! (fn [_] @selected-file)
+                  #'gui/show-toast! (fn [_ _])
+                  #'gui/show-error! (fn [_ title message]
+                                      (swap! errors conj [title message]))
+                  #'gui/choose-object! (fn [_ _] 0)
+                  #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
+                 (fn []
+                   (try
+                     (main/init-app)
+                     (.setText (:name-f @current-ui) "Bildobjekt")
+                     (let [image-ui (:image @current-ui)]
+                       (is (not (.isEnabled (:preview-btn image-ui))))
+                       (.doClick (:select-btn image-ui))
+                       (is (some? @(:data image-ui)))
+                       (is (.isEnabled (:preview-btn image-ui)))
+                       (let [view (:view image-ui)
+                             rendered (BufferedImage. (.getWidth view) (.getHeight view)
+                                                      BufferedImage/TYPE_INT_RGB)
+                             graphics (.createGraphics rendered)]
+                         (try
+                           (.paint view graphics)
+                           (is (zero? (bit-and 0xffffff
+                                               (.getRGB rendered
+                                                        (quot (.getWidth view) 2)
+                                                        (quot (.getHeight view) 2)))))
+                           (finally (.dispose graphics))))
+                       (reset! selected-file invalid-file)
+                       (.doClick (:select-btn image-ui))
+                       (is (= 1 (count @errors)))
+                       (is (some? @(:picture image-ui)))
+                       (.doClick (:save-btn @current-ui))
+                       (is (= @(:data image-ui)
+                              (:image-data (first (store/load-objects)))))
+                       (.doClick (:remove-btn image-ui))
+                       (doseq [listener (.getActionListeners @timer)]
+                         (.actionPerformed listener nil))
+                       (reset! selected-file file)
+                       (.doClick (:select-btn image-ui))
+                       (doseq [listener (.getActionListeners @timer)]
+                         (.actionPerformed listener nil))
+                       (is (= @(:data image-ui)
+                              (:image-data (first (store/load-objects))))))
+                     (close!)
+                     (.delete file)
+                     (main/init-app)
+                     (.doClick (:new-object-item @current-ui))
+                     (is (nil? @(get-in @current-ui [:image :data])))
+                     (.setText (:name-f @current-ui) "Andra objektet")
+                     (.doClick (:save-btn @current-ui))
+                     (.doClick (.getItem (:objects-menu @current-ui) 0))
+                     (let [frame (:frame @current-ui)
+                           image-ui (:image @current-ui)
+                           closer (Timer.
+                                   50
+                                   (reify java.awt.event.ActionListener
+                                     (actionPerformed [_ _]
+                                       (when-let [dialog
+                                                  (first
+                                                   (filter #(and (instance? JDialog %)
+                                                                 (.isShowing ^JDialog %))
+                                                           (.getOwnedWindows frame)))]
+                                         (is (= "Bildförhandsvisning"
+                                                (.getTitle ^JDialog dialog)))
+                                         (let [button (first
+                                                       (filter #(and (instance? JButton %)
+                                                                     (= "Stäng" (.getText ^JButton %)))
+                                                               (tree-seq #(instance? Container %)
+                                                                         #(seq (.getComponents ^Container %))
+                                                                         (.getContentPane ^JDialog dialog))))]
+                                           (.doClick ^JButton button))))))]
+                       (is (= 80 (.getWidth ^BufferedImage @(:picture image-ui))))
+                       (.setRepeats closer false)
+                       (.start closer)
+                       (.doClick (:preview-btn image-ui))
+                       (.doClick (:remove-btn image-ui))
+                       (doseq [listener (.getActionListeners @timer)]
+                         (.actionPerformed listener nil))
+                       (is (nil? (:image-data (first (store/load-objects)))))
+                       (is (not (.isEnabled (:preview-btn image-ui)))))
+                     (close!)
+                     (main/init-app)
+                     (is (nil? @(get-in @current-ui [:image :data])))
+                     (finally
+                       (when (some-> @current-ui :frame .isDisplayable)
+                         (close!))))))))))))))
 
 (deftest save-button-and-close-confirmation-persist-across-restarts
   (if (GraphicsEnvironment/isHeadless)

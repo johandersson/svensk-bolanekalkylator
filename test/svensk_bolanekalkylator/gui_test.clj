@@ -30,6 +30,20 @@
     (is (= 40000 (count (.getText field))))
     (is (.endsWith (.getText field) "bb"))))
 
+(deftest invalid-saved-image-is-reported-and-preserved
+  (let [ui (gui/create-object-image-ui nil)
+        errors (atom [])]
+    (with-redefs [gui/show-error! (fn [_ title message]
+                                    (swap! errors conj [title message]))]
+      (gui/set-object-image! ui "invalid!")
+      (is (= "invalid!" @(:data ui)))
+      (is (nil? @(:picture ui)))
+      (is (= 1 (count @errors)))
+      (is (.isEnabled (:remove-btn ui)))
+      (.doClick (:remove-btn ui))
+      (is (nil? @(:data ui)))
+      (is (not (.isEnabled (:remove-btn ui)))))))
+
 (deftest expanded-comment-editor-works-with-the-form
   (when-not (GraphicsEnvironment/isHeadless)
     (SwingUtilities/invokeAndWait

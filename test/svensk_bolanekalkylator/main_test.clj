@@ -100,7 +100,7 @@
       (is (not (contains? state :kalp)))
       (is (= (set (concat (map second main/field-keys)
                           [:interest-slider-value :borrower-count
-                           :extra-amortization? :calculation :result-text]))
+                           :image-data :extra-amortization? :calculation :result-text]))
              (set (keys object)))))
     (.setText (:net-income fields) "40000")
     (main/prefill-kalp! ui true)

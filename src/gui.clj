@@ -1,22 +1,26 @@
 (ns gui
   (:require [calculator :as calc]
             [kalp :as kalp]
+            [object-image :as object-image]
             [clojure.string :as str])
   (:import [java.awt BorderLayout Color Cursor Desktop Desktop$Action Dialog$ModalityType Dimension FlowLayout
             Font Graphics2D GridLayout Insets Point Rectangle RenderingHints
             Toolkit Window]
            [java.awt.datatransfer StringSelection]
            [java.awt.event InputEvent KeyEvent WindowAdapter]
+           [java.awt.image BufferedImage]
+           [java.io IOException]
            [java.net URI]
            [java.text NumberFormat]
            [java.util Locale]
            [javax.swing AbstractAction BorderFactory JButton JCheckBox JComboBox JComponent
-            JDialog JFrame JLabel JPanel JEditorPane JList JMenu JMenuBar
+            JDialog JFileChooser JFrame JLabel JPanel JEditorPane JList JMenu JMenuBar
             JOptionPane JScrollPane JTextArea JTextField SwingConstants JSlider
             JMenuItem KeyStroke UIManager JWindow ListSelectionModel Scrollable
             Timer WindowConstants JTabbedPane]
            [javax.swing.border AbstractBorder]
            [javax.swing.event DocumentListener HyperlinkEvent$EventType]
+           [javax.swing.filechooser FileNameExtensionFilter]
            [javax.swing.text AbstractDocument DocumentFilter PlainDocument]))
 
 (def background (Color. 246 248 252))
@@ -311,6 +315,123 @@
 (defn show-info! [frame title-text message]
   (show-message! frame title-text message))
 
+(defn- image-view [image]
+  (doto
+   (proxy [JPanel] []
+     (paintComponent [graphics]
+       (proxy-super paintComponent graphics)
+       (when-let [^BufferedImage picture @image]
+         (let [width (.getWidth this)
+               height (.getHeight this)
+               scale (min (/ (double width) (.getWidth picture))
+                          (/ (double height) (.getHeight picture)))
+               image-width (int (* scale (.getWidth picture)))
+               image-height (int (* scale (.getHeight picture)))
+               ^Graphics2D g (.create graphics)]
+           (.setRenderingHint g RenderingHints/KEY_INTERPOLATION
+                              RenderingHints/VALUE_INTERPOLATION_BILINEAR)
+           (.drawImage g picture (int (/ (- width image-width) 2))
+                       (int (/ (- height image-height) 2))
+                       image-width image-height nil)
+           (.dispose g)))))
+    (.setBackground surface)))
+
+(defn set-object-image! [image-ui encoded]
+  (try
+    (let [picture (when encoded (object-image/decode-image encoded))]
+      (reset! (:data image-ui) encoded)
+      (reset! (:picture image-ui) picture)
+      (.setText (:placeholder image-ui) (if picture "" "Ingen bild vald"))
+      (.setEnabled (:preview-btn image-ui) (some? picture))
+      (.setEnabled (:remove-btn image-ui) (some? encoded))
+      (.repaint (:view image-ui)))
+    (catch IOException e
+      (reset! (:data image-ui) encoded)
+      (reset! (:picture image-ui) nil)
+      (.setText (:placeholder image-ui) "Bilden kunde inte läsas")
+      (.setEnabled (:preview-btn image-ui) false)
+      (.setEnabled (:remove-btn image-ui) true)
+      (.repaint (:view image-ui))
+      (show-error! (:frame image-ui) "Kunde inte läsa bilden" (.getMessage e)))))
+
+(defn- choose-image! [frame]
+  (let [chooser (JFileChooser.)]
+    (.setDialogTitle chooser "Välj bild")
+    (.setFileFilter chooser
+                    (FileNameExtensionFilter. "JPEG- och PNG-bilder"
+                                              (into-array String ["jpg" "jpeg" "png"])))
+    (when (= JFileChooser/APPROVE_OPTION (.showOpenDialog chooser frame))
+      (.getSelectedFile chooser))))
+
+(defn- show-image-preview! [frame picture]
+  (let [dialog (JDialog. ^Window frame "Bildförhandsvisning"
+                         Dialog$ModalityType/APPLICATION_MODAL)
+        view (image-view picture)
+        close-btn (rounded-button "Stäng" blue blue-hover)
+        close-action (proxy [AbstractAction] []
+                       (actionPerformed [_] (.dispose dialog)))
+        actions (JPanel. (FlowLayout. FlowLayout/RIGHT))]
+    (.setDefaultCloseOperation dialog WindowConstants/DISPOSE_ON_CLOSE)
+    (.setPreferredSize close-btn (Dimension. 100 42))
+    (.addActionListener close-btn close-action)
+    (.add actions close-btn)
+    (.add dialog view BorderLayout/CENTER)
+    (.add dialog actions BorderLayout/SOUTH)
+    (.put (.getInputMap (.getRootPane dialog) JComponent/WHEN_IN_FOCUSED_WINDOW)
+          (KeyStroke/getKeyStroke KeyEvent/VK_ESCAPE 0) "close-image")
+    (.put (.getActionMap (.getRootPane dialog)) "close-image" close-action)
+    (.setSize dialog (int (min 900 (* 0.9 (.getWidth frame))))
+              (int (min 800 (* 0.9 (.getHeight frame)))))
+    (.setMinimumSize dialog (Dimension. 400 300))
+    (.setLocationRelativeTo dialog frame)
+    (.setVisible dialog true)))
+
+(defn create-object-image-ui [frame]
+  (let [data (atom nil)
+        picture (atom nil)
+        view (image-view picture)
+        placeholder (JLabel. "Ingen bild vald" SwingConstants/CENTER)
+        preview-btn (rounded-button "Visa bild" blue blue-hover)
+        select-btn (rounded-button "Välj bild" blue blue-hover)
+        remove-btn (rounded-button "Ta bort bild" red red-hover)
+        controls (JPanel. (GridLayout. 3 1 0 6))
+        panel (JPanel. (BorderLayout. 12 0))
+        image-ui {:frame frame :data data :picture picture :view view
+                  :placeholder placeholder :preview-btn preview-btn
+                  :remove-btn remove-btn :select-btn select-btn :panel panel}]
+    (.setLayout view (BorderLayout.))
+    (.setForeground placeholder text-secondary)
+    (.add view placeholder BorderLayout/CENTER)
+    (.setBorder view (rounded-border border-color))
+    (.setOpaque controls false)
+    (doseq [button [select-btn preview-btn remove-btn]]
+      (.setPreferredSize button (Dimension. 150 42))
+      (.add controls button))
+    (.setEnabled preview-btn false)
+    (.setEnabled remove-btn false)
+    (.addActionListener
+     select-btn
+     (reify java.awt.event.ActionListener
+       (actionPerformed [_ _]
+         (when-let [file (choose-image! frame)]
+           (try
+             (set-object-image! image-ui (object-image/read-image-file file))
+             (catch IOException e
+               (show-error! frame "Kunde inte lägga till bilden" (.getMessage e))))))))
+    (.addActionListener preview-btn
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _]
+                            (show-image-preview! frame picture))))
+    (.addActionListener remove-btn
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _]
+                            (set-object-image! image-ui nil))))
+    (.setOpaque panel false)
+    (.setPreferredSize panel (Dimension. 0 150))
+    (.add panel view BorderLayout/CENTER)
+    (.add panel controls BorderLayout/EAST)
+    image-ui))
+
 (def about-help-sections
   [["Bolånekalkyl"
     (str "Beräkna ränta, amortering, skattereduktion och total månadskostnad. "
@@ -326,7 +447,7 @@
          "marginalerna inför ett bostadsköp eller en räntehöjning, men "
          "ersätter inte bankens kreditprövning.")]
    ["Spara och hantera objekt"
-    (str "Spara flera bostäder med namn, adress, kommentar och annonslänk. "
+    (str "Spara flera bostäder med namn, adress, kommentar, annonslänk och bild. "
          "Öppna, uppdatera eller radera objekt via menyn; ändringar i ett "
          "öppnat objekt sparas automatiskt. Öppna kommentaren i ett större "
          "fönster för att läsa och redigera längre texter.")]
@@ -974,6 +1095,7 @@
                                                    (Integer/valueOf 2)]))
         extra-amort-cb (JCheckBox. "Räkna med extra amortering vid hög skuldkvot")
         tabs (JTabbedPane.)
+        image-ui (create-object-image-ui frame)
         kalp-ui (create-kalp-tab)]
 
     (.setDefaultCloseOperation frame JFrame/EXIT_ON_CLOSE)
@@ -1075,6 +1197,7 @@
     (.add form (JLabel. ""))
 
     (let [main-panel (scrollable-panel (BorderLayout. 0 16))
+          object-panel (JPanel. (BorderLayout. 0 16))
           header (JPanel. (BorderLayout.))
           heading (JPanel. (GridLayout. 0 1 0 2))
           title (JLabel. "Kalkylresultat")
@@ -1086,7 +1209,10 @@
           mortgage-panel (JPanel. (BorderLayout.))]
       (.setBackground main-panel background)
       (.setBorder main-panel (BorderFactory/createEmptyBorder 20 24 20 24))
-      (.setPreferredSize main-panel (Dimension. 860 1120))
+      (.setPreferredSize main-panel (Dimension. 860 1286))
+      (.setOpaque object-panel false)
+      (.add object-panel (:panel image-ui) BorderLayout/NORTH)
+      (.add object-panel form BorderLayout/CENTER)
       (.setOpaque header false)
       (.setOpaque heading false)
       (.setFont title (Font. ui-font Font/BOLD 26))
@@ -1111,7 +1237,7 @@
       (.setPreferredSize calc-btn (Dimension. 145 42))
       (.setPreferredSize save-btn (Dimension. 140 42))
       (.setPreferredSize delete-btn (Dimension. 110 42))
-      (.add main-panel form BorderLayout/NORTH)
+      (.add main-panel object-panel BorderLayout/NORTH)
       (.add results-panel header BorderLayout/NORTH)
       (.add main-panel results-panel BorderLayout/CENTER)
       (.add btn-panel maximum-cost-btn)
@@ -1134,6 +1260,7 @@
     (.setVisible frame true)
 
     {:frame frame :results results :calc-btn calc-btn :tabs tabs :kalp kalp-ui
+     :image image-ui
      :maximum-cost-btn maximum-cost-btn :save-btn save-btn
      :delete-btn delete-btn
      :new-object-item new-object-item :objects-menu objects-menu
