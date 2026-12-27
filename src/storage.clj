@@ -2,7 +2,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str])
-  (:import [java.io PushbackReader]
+  (:import [java.io IOException PushbackReader]
            [java.nio.file AtomicMoveNotSupportedException CopyOption Files
             StandardCopyOption]))
 
@@ -24,19 +24,21 @@
       (.isFile legacy-settings-file) legacy-settings-file)))
 
 (defn- read-data [file]
-  (with-open [reader (PushbackReader. (io/reader file))]
-    (edn/read {:eof nil} reader)))
+  (try
+    (with-open [reader (PushbackReader. (io/reader file))]
+      (edn/read {:eof nil} reader))
+    (catch RuntimeException e
+      (throw (IOException. (str "Kunde inte läsa " file) e)))))
 
 (defn- load-settings []
-  (try
-    (let [data (some-> (existing-settings-file) read-data)]
+  (if-let [file (existing-settings-file)]
+    (let [data (read-data file)]
       (cond
-        (and (map? data) (contains? data :objects))
-        (update data :objects #(if (vector? %) % []))
+        (vector? (:objects data)) data
+        (and (map? data) (not (contains? data :objects))) {:objects [data]}
 
-        (map? data) {:objects [data]}
-        :else {:objects []}))
-    (catch Exception _ {:objects []})))
+        :else (throw (IOException. (str "Ogiltigt innehåll i " file)))))
+    {:objects []}))
 
 (defn load-objects []
   (:objects (load-settings)))
@@ -71,41 +73,38 @@
         (finally
           (.delete temporary))))))
 
-(defn- write-objects! [objects]
-  (write-settings! (assoc (load-settings) :objects objects)))
-
 (defn save-kalp-settings! [settings]
   (write-settings! (assoc (load-settings) :kalp-settings settings))
   settings)
 
+(defn- ensure-unique-name! [objects object]
+  (let [object-name (str/trim (or (:name object) ""))]
+    (when (and (not (str/blank? object-name))
+               (some #(= object-name (str/trim (or (:name %) ""))) objects))
+      (throw (IOException. "Det finns redan ett objekt med det namnet.")))))
+
 (defn save-object! [object]
-  (let [objects (load-objects)
-        name (str/trim (or (:name object) ""))
-        address (:address object)
-        matching-object? #(if (str/blank? name)
-                            (= address (:address %))
-                            (= name (str/trim (or (:name %) ""))))
-        updated-objects (if (some matching-object? objects)
-                          (mapv #(if (matching-object? %) object %) objects)
-                          (conj objects object))]
-    (write-objects! updated-objects)
-    updated-objects))
+  (let [{:keys [objects] :as settings} (load-settings)]
+    (ensure-unique-name! objects object)
+    (let [updated-objects (conj objects object)]
+      (write-settings! (assoc settings :objects updated-objects))
+      updated-objects)))
 
 (defn replace-object! [opened-object updated-object]
-  (let [objects (load-objects)
-        updated-objects (mapv #(if (= opened-object %)
-                                 updated-object
-                                 %)
-                              objects)]
-    (write-objects! updated-objects)
-    updated-objects))
+  (let [{:keys [objects] :as settings} (load-settings)
+        index (first (keep-indexed #(when (= opened-object %2) %1) objects))]
+    (when (nil? index)
+      (throw (IOException. "Det öppna objektet finns inte längre i sparfilen.")))
+    (ensure-unique-name! (keep-indexed #(when (not= %1 index) %2) objects)
+                         updated-object)
+    (let [updated-objects (assoc objects index updated-object)]
+      (write-settings! (assoc settings :objects updated-objects))
+      updated-objects)))
 
 (defn delete-object! [object]
-  (let [objects (load-objects)
-        name (str/trim (or (:name object) ""))
-        matching-object? #(if (str/blank? name)
-                            (= object %)
-                            (= name (str/trim (or (:name %) ""))))
-        remaining-objects (filterv (complement matching-object?) objects)]
-    (write-objects! remaining-objects)
-    remaining-objects))
+  (let [{:keys [objects] :as settings} (load-settings)]
+    (when-not (some #(= object %) objects)
+      (throw (IOException. "Det öppna objektet finns inte längre i sparfilen.")))
+    (let [remaining-objects (filterv #(not= object %) objects)]
+      (write-settings! (assoc settings :objects remaining-objects))
+      remaining-objects)))

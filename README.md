@@ -16,7 +16,15 @@ visas i resultatfönstret, som förblir öppet.
 Flera bostadsobjekt kan sparas lokalt med adress, kommentar, annonslänk,
 inmatade värden och beräknat resultat. Sparade objekt kan sedan väljas och
 öppnas från programmets objektmeny.
-Ändringar i ett öppnat, sparat objekt sparas automatiskt var femte sekund.
+Objektnamn är det enda fältet som krävs för att spara. Du kan spara ett
+utkast med bara namnet. Ändringar i ett öppnat, sparat objekt autosparas inom fem
+sekunder. Om bolåneuppgifterna är ofullständiga eller ogiltiga sparas
+inmatningen utan beräknat resultat. Om autosparningen misslyckas kan du
+försöka igen med **Spara objekt** eller ändra ett fält.
+Använd ett unikt namn för varje objekt.
+Om ändringar inte har sparats får du välja om du vill spara dem innan du
+byter objekt, skapar ett nytt objekt eller stänger programmet. Om sparningen
+misslyckas visas ett fel och objektet förblir öppet.
 
 ## Kvar att leva på (KALP)
 

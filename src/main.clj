@@ -5,7 +5,9 @@
             [gui :as gui]
             [kalp :as kalp]
             [clojure.string :as str])
-  (:import [javax.swing JMenuItem JOptionPane SwingUtilities Timer]))
+  (:import [java.awt.event WindowAdapter]
+           [java.io IOException]
+           [javax.swing JMenuItem JOptionPane SwingUtilities Timer WindowConstants]))
 
 (defn parse-number
   ([field]
@@ -16,7 +18,10 @@
        (throw (IllegalArgumentException.
                (str "Fyll i " field-name "."))))
      (try
-       (Double/parseDouble (str/replace value "," "."))
+       (let [number (Double/parseDouble (str/replace value "," "."))]
+         (if (Double/isFinite number)
+           number
+           (throw (NumberFormatException.))))
        (catch NumberFormatException _
          (throw (IllegalArgumentException.
                  (str "Ange ett giltigt tal för " field-name "."))))))))
@@ -70,6 +75,10 @@
                     (* 100.0 calc/tax-reduction-high)
                     extra-amortization?
                     (int (.getSelectedItem borrower-count-cb)))]
+
+      (when-not (every? #(Double/isFinite (double %))
+                        (vals (dissoc data :debt-to-income)))
+        (throw (IllegalArgumentException. "Beloppen är för stora för att beräkna.")))
 
       (.setText
        res
@@ -319,7 +328,10 @@
 
   (update-rate-label! (:rate-label ui) (:rate-slider ui))
   (calculate-ui! ui)
-  (prefill-kalp! ui true))
+  (prefill-kalp! ui true)
+  (when (and (contains? object :calculation)
+             (nil? (:calculation object)))
+    (.setText (:results ui) "")))
 
 (defn editable-state [ui]
   (merge
@@ -334,12 +346,7 @@
 (defn object-from-ui [ui calculation]
   (assoc (editable-state ui)
          :calculation calculation
-         :result-text (.getText (:results ui))))
-
-(defn autosave-open-object! [opened-object current-state]
-  (let [updated-object (merge opened-object current-state)]
-    (store/replace-object! opened-object updated-object)
-    updated-object))
+         :result-text (if calculation (.getText (:results ui)) "")))
 
 (defn object-label [index object]
   (let [name (str/trim (or (:name object) ""))
@@ -374,8 +381,25 @@
       [(nth objects selected-index)
        (nth labels selected-index)])))
 
+(defn- confirm-save! [frame]
+  (JOptionPane/showConfirmDialog
+   frame
+   "Det finns osparade ändringar. Vill du spara dem först?"
+   "Osparade ändringar"
+   JOptionPane/YES_NO_CANCEL_OPTION
+   JOptionPane/WARNING_MESSAGE))
+
+(defn- show-storage-error! [frame title ^IOException error]
+  (gui/show-error! frame title (.getMessage error)))
+
+(defn- create-autosave-timer []
+  (Timer. 5000 nil))
+
 (defn init-app []
-  (let [ui               (gui/create-ui)
+  (let [objects          (store/load-objects)
+        kalp-settings    (store/load-kalp-settings)
+        ui               (gui/create-ui)
+        frame            (:frame ui)
         calc-btn         (:calc-btn ui)
         maximum-cost-btn (:maximum-cost-btn ui)
         save-btn         (:save-btn ui)
@@ -388,53 +412,86 @@
         new-object       (editable-state ui)
         saved-state      (atom new-object)
         saved-object     (atom nil)
-        autosave-timer   (Timer. 5000 nil)
-        objects          (store/load-objects)]
-    (restore-kalp-settings! ui (store/load-kalp-settings))
+        failed-autosave-state (atom nil)
+        autosave-timer   (create-autosave-timer)]
+    (restore-kalp-settings! ui kalp-settings)
     (letfn [(activate-object! [object label persisted-object]
               (restore-object! ui (merge new-object object))
               (gui/show-current-object! ui label)
               (reset! saved-object persisted-object)
+              (reset! failed-autosave-state nil)
               (.setEnabled delete-btn (some? persisted-object))
               (reset! saved-state (editable-state ui)))
-            (save-current! []
-              (let [object-name (str/trim (.getText (:name-f ui)))]
-                (if (str/blank? object-name)
-                  (do
-                    (gui/show-error!
-                     (:frame ui)
-                     "Objektnamn saknas"
-                     "Ange ett namn för objektet innan du sparar det.")
+            (save-current! [automatic?]
+              (let [state (editable-state ui)
+                    object-name (str/trim (:name state))]
+                (cond
+                  (and automatic?
+                       (or (nil? @saved-object)
+                           (= state @saved-state)
+                           (= state @failed-autosave-state)))
+                  false
+
+                  (str/blank? object-name)
+                  (when-not automatic?
+                    (gui/show-error! frame "Objektnamn saknas"
+                                     "Ange ett namn för objektet innan du sparar det.")
                     (.requestFocusInWindow (:name-f ui))
                     false)
-                  (when-let [calculation (calculate-ui! ui)]
-                    (let [object (assoc (object-from-ui ui calculation)
-                                        :name object-name)
-                          saved-objects (store/save-object! object)]
-                      (gui/show-link! (:listing-link ui) (:listing-url object))
-                      (gui/show-current-object! ui object-name)
-                      (reset! saved-object object)
-                      (.setEnabled delete-btn true)
-                      (reset! saved-state (editable-state ui))
-                      (refresh-objects-menu!
-                       objects-menu saved-objects switch-object!)
-                      (gui/show-toast! (:frame ui) "Sparat!")
-                      true)))))
+
+                  :else
+                  (let [calculation (calculate-ui! ui)
+                        object (merge @saved-object
+                                      (object-from-ui ui calculation)
+                                      {:name object-name})]
+                    (when-not calculation
+                      (.setText (:results ui) ""))
+                    (try
+                      (let [saved-objects (if-let [opened-object @saved-object]
+                                            (store/replace-object! opened-object object)
+                                            (store/save-object! object))]
+                        (gui/show-link! (:listing-link ui) (:listing-url object))
+                        (gui/show-current-object! ui object-name)
+                        (reset! saved-object object)
+                        (.setEnabled delete-btn true)
+                        (reset! saved-state state)
+                        (reset! failed-autosave-state nil)
+                        (refresh-objects-menu!
+                         objects-menu saved-objects switch-object!)
+                        (when-not automatic?
+                          (gui/show-toast! frame "Sparat!"))
+                        true)
+                      (catch IOException e
+                        (reset! failed-autosave-state state)
+                        (show-storage-error! frame
+                                             (if automatic?
+                                               "Kunde inte autospara objektet"
+                                               "Kunde inte spara objektet")
+                                             e)
+                        false))))))
             (may-leave-current? []
               (if (= @saved-state (editable-state ui))
                 true
-                (case (JOptionPane/showConfirmDialog
-                       (:frame ui)
-                       "Det finns osparade ändringar. Vill du spara dem först?"
-                       "Osparade ändringar"
-                       JOptionPane/YES_NO_CANCEL_OPTION
-                       JOptionPane/WARNING_MESSAGE)
-                  0 (boolean (save-current!))
-                  1 true
-                  false)))
+                (let [autosave-running? (.isRunning autosave-timer)]
+                  (.stop autosave-timer)
+                  (try
+                    (let [choice (confirm-save! frame)]
+                      (cond
+                        (= choice JOptionPane/YES_OPTION) (save-current! false)
+                        (= choice JOptionPane/NO_OPTION) true
+                        :else false))
+                    (finally
+                      (when autosave-running?
+                        (.start autosave-timer)))))))
             (switch-object! [object label]
-              (when (may-leave-current?)
-                (activate-object! object label object)))
+              (let [same-object? (= object @saved-object)]
+                (when (may-leave-current?)
+                  (if same-object?
+                    (let [current-object @saved-object]
+                      (activate-object! current-object
+                                        (object-label 0 current-object)
+                                        current-object))
+                    (activate-object! object label object)))))
             (create-new-object! []
               (when (may-leave-current?)
                 (activate-object! new-object "Nytt objekt" nil)))
@@ -442,26 +499,29 @@
               (when-let [object @saved-object]
                 (let [label (object-label 0 object)]
                   (when (gui/confirm-delete! (:frame ui) label)
-                    (let [remaining-objects (store/delete-object! object)]
-                      (refresh-objects-menu!
-                       objects-menu remaining-objects switch-object!)
-                      (activate-object! new-object "Nytt objekt" nil)
-                      (gui/show-toast! (:frame ui) "Raderat!"))))))]
+                    (try
+                      (let [remaining-objects (store/delete-object! @saved-object)]
+                        (refresh-objects-menu!
+                         objects-menu remaining-objects switch-object!)
+                        (activate-object! new-object "Nytt objekt" nil)
+                        (gui/show-toast! frame "Raderat!"))
+                      (catch IOException e
+                        (show-storage-error! frame "Kunde inte radera objektet" e)))))))]
+      (.setDefaultCloseOperation frame WindowConstants/DO_NOTHING_ON_CLOSE)
+      (.addWindowListener
+       frame
+       (proxy [WindowAdapter] []
+         (windowClosing [_]
+           (when (may-leave-current?)
+             (.stop autosave-timer)
+             (.dispose frame)))))
       (refresh-objects-menu! objects-menu objects switch-object!)
-      (gui/bind-save-shortcut! (:frame ui) save-current!)
+      (gui/bind-save-shortcut! frame #(save-current! false))
       (.addActionListener
        autosave-timer
        (reify java.awt.event.ActionListener
          (actionPerformed [_ _]
-           (when-let [opened-object @saved-object]
-             (let [current-state (editable-state ui)]
-               (when-not (= @saved-state current-state)
-                 (let [updated-object
-                       (autosave-open-object! opened-object current-state)]
-                   (reset! saved-object updated-object)
-                   (reset! saved-state current-state)
-                   (refresh-objects-menu!
-                    objects-menu (store/load-objects) switch-object!))))))))
+           (save-current! true))))
       (.start autosave-timer)
 
       (cond
@@ -530,7 +590,7 @@
        save-btn
        (reify java.awt.event.ActionListener
          (actionPerformed [_ _]
-           (save-current!))))
+           (save-current! false))))
 
       (.addActionListener
        delete-btn
@@ -542,4 +602,7 @@
   (SwingUtilities/invokeLater
    (reify java.lang.Runnable
      (run [_]
-       (init-app)))))
+       (try
+         (init-app)
+         (catch IOException e
+           (show-storage-error! nil "Kunde inte läsa sparade uppgifter" e)))))))

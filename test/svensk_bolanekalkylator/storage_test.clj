@@ -1,7 +1,13 @@
 (ns svensk-bolanekalkylator.storage-test
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.java.io :as io]
-            [storage :as store]))
+            [gui :as gui]
+            [main :as main]
+            [storage :as store])
+  (:import [java.awt GraphicsEnvironment]
+           [java.awt.event WindowEvent]
+           [java.io IOException]
+           [javax.swing JOptionPane SwingUtilities Timer WindowConstants]))
 
 (defn- with-temp-storage [test-fn]
   (let [directory (java.nio.file.Files/createTempDirectory
@@ -64,7 +70,7 @@
           (is (.isFile (io/file store/settings-file))))
 
         (let [updated (assoc first-object :comment "Uppdaterad kommentar")]
-          (store/save-object! updated)
+          (store/replace-object! first-object updated)
 
           (testing "saving an existing name updates only that object"
             (is (= [updated second-object]
@@ -106,7 +112,7 @@
         (is (= kalp-settings (store/load-kalp-settings)))
 
         (testing "later object writes preserve the household settings"
-          (store/save-object! (assoc object :address "Ny adress"))
+          (store/replace-object! object (assoc object :address "Ny adress"))
           (is (= kalp-settings (store/load-kalp-settings))))
 
         (testing "later household writes preserve apartment objects"
@@ -114,10 +120,141 @@
           (is (= [(assoc object :address "Ny adress")]
                  (store/load-objects))))))))
 
-(deftest invalid-edn-does-not-crash-loading
+(deftest invalid-edn-is-reported-and-not-overwritten
   (with-temp-storage
     (fn []
-      (.mkdirs (.getParentFile (io/file store/settings-file)))
-      (spit store/settings-file "{:objects [")
-      (is (= [] (store/load-objects)))
-      (is (= {} (store/load-kalp-settings))))))
+      (store/save-object! {:name "Original"})
+      (let [invalid-edn "{:objects ["]
+        (spit store/settings-file invalid-edn)
+        (is (thrown? IOException (store/load-objects)))
+        (is (thrown? IOException (store/save-object! {:name "New"})))
+        (is (thrown? IOException (store/save-kalp-settings! {:buffer 1500})))
+        (is (= invalid-edn (slurp store/settings-file)))))))
+
+(deftest replacing-a-missing-object-does-not-report-success
+  (with-temp-storage
+    (fn []
+      (let [other-object {:name "Other"}]
+        (store/save-object! other-object)
+        (is (thrown? IOException
+                     (store/replace-object! {:name "Original"} {:name "Edited"})))
+        (is (= [other-object] (store/load-objects)))))))
+
+(deftest duplicate-names-do-not-overwrite-objects
+  (with-temp-storage
+    (fn []
+      (let [original {:name "Original"}
+            other {:name "Other"}
+            renamed (assoc original :name " Other ")]
+        (store/save-object! original)
+        (store/save-object! other)
+        (is (thrown? IOException (store/save-object! renamed)))
+        (is (thrown? IOException (store/replace-object! original renamed)))
+        (is (= [original other] (store/load-objects)))))))
+
+(deftest save-button-and-close-confirmation-persist-across-restarts
+  (if (GraphicsEnvironment/isHeadless)
+    (println "Skipping save window test in a headless environment.")
+    (with-temp-storage
+      (fn []
+        (SwingUtilities/invokeAndWait
+         (bound-fn []
+           (let [create-ui gui/create-ui
+                 current-ui (atom nil)
+                 current-timer (atom nil)
+                 errors (atom [])
+                 updated-url "https://example.se/objekt/456"
+                 autosave! (fn []
+                             (doseq [listener (.getActionListeners @current-timer)]
+                               (.actionPerformed listener nil)))
+                 close! (fn []
+                          (let [frame (:frame @current-ui)]
+                            (when-not (is (= WindowConstants/DO_NOTHING_ON_CLOSE
+                                             (.getDefaultCloseOperation frame)))
+                              (.setDefaultCloseOperation frame WindowConstants/DISPOSE_ON_CLOSE))
+                            (.dispatchEvent frame
+                                            (WindowEvent. frame WindowEvent/WINDOW_CLOSING))))]
+             (with-redefs-fn
+               {#'gui/create-ui #(reset! current-ui (create-ui))
+                #'main/create-autosave-timer #(reset! current-timer (Timer. 60000 nil))
+                #'gui/show-toast! (fn [_ _])
+                #'gui/show-error! (fn [_ _ message] (swap! errors conj message))
+                #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
+               (fn []
+                 (try
+                   (main/init-app)
+                   (let [{:keys [name-f save-btn]} @current-ui]
+                     (.setText name-f "   ")
+                     (.doClick save-btn)
+                     (is (= ["Ange ett namn för objektet innan du sparar det."] @errors))
+                     (is (empty? (store/load-objects)))
+                     (reset! errors [])
+                     (.setText name-f "Testbostad")
+                     (.doClick save-btn)
+                     (is (empty? @errors))
+                     (let [[draft] (store/load-objects)]
+                       (is (= "Testbostad" (:name draft)))
+                       (is (= "" (:listing-url draft)))
+                       (is (nil? (:calculation draft)))
+                       (is (= "" (:result-text draft)))))
+                   (close!)
+                   (main/init-app)
+                   (let [{:keys [frame name-f listing-url-f p-price-f results]} @current-ui]
+                     (is (= "Testbostad" (.getText name-f)))
+                     (is (= "" (.getText listing-url-f)))
+                     (is (= "" (.getText p-price-f)))
+                     (is (= "" (.getText results)))
+                     (.setText listing-url-f updated-url)
+                     (with-redefs [store/replace-object!
+                                   (fn [_ _] (throw (IOException. "Write failed")))]
+                       (close!))
+                     (is (.isDisplayable frame))
+                     (is (= "Write failed" (last @errors)))
+                     (is (= "" (:listing-url (first (store/load-objects)))))
+                     (close!)
+                     (is (not (.isDisplayable frame))))
+                   (main/init-app)
+                   (is (= updated-url (.getText (:listing-url-f @current-ui))))
+                   (let [{:keys [name-f p-price-f d-pay-f fee-f op-cost-f
+                                 objects-menu]} @current-ui]
+                     (.setText p-price-f "3000000")
+                     (.setText d-pay-f "500000")
+                     (.setText fee-f "4000")
+                     (.setText op-cost-f "1000")
+                     (autosave!)
+                     (is (= 2500000.0 (get-in (first (store/load-objects)) [:calculation :loan])))
+                     (.setText p-price-f "")
+                     (autosave!)
+                     (let [[draft] (store/load-objects)]
+                       (is (= "" (:purchase-price draft)))
+                       (is (nil? (:calculation draft)))
+                       (is (= "" (:result-text draft))))
+                     (.setText p-price-f "3500000")
+                     (.setText name-f "Renamed")
+                     (let [error-count (count @errors)
+                           previous (store/load-objects)]
+                       (with-redefs [store/replace-object!
+                                     (fn [_ _] (throw (IOException. "Autosave failed")))]
+                         (autosave!)
+                         (autosave!))
+                       (is (= (inc error-count) (count @errors)))
+                       (is (= previous (store/load-objects))))
+                     (.setText p-price-f "3600000")
+                     (autosave!)
+                     (let [[saved :as objects] (store/load-objects)]
+                       (is (= 1 (count objects)))
+                       (is (= "Renamed" (:name saved)))
+                       (is (= 3100000.0 (get-in saved [:calculation :loan])))
+                       (is (seq (:result-text saved))))
+                     (.setText p-price-f "3700000")
+                     (.doClick (.getItem objects-menu 0))
+                     (is (= "3700000" (.getText p-price-f)))
+                     (close!))
+                   (main/init-app)
+                   (is (= "Renamed" (.getText (:name-f @current-ui))))
+                   (is (= "3700000" (.getText (:p-price-f @current-ui))))
+                   (finally
+                     (when (some-> @current-ui :frame .isDisplayable)
+                       (with-redefs-fn
+                         {#'main/confirm-save! (constantly JOptionPane/NO_OPTION)}
+                         close!)))))))))))))

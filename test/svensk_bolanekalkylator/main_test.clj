@@ -253,21 +253,3 @@
     (is (nil? (main/choose-startup-object
                nil
                [{:name "Sparat objekt"}])))))
-
-(deftest autosave-updates-the-opened-object
-  (let [opened-object {:name "Gammalt namn"
-                       :address "Gammal adress"
-                       :calculation {:loan 1000000.0}}
-        current-state {:name "Nytt namn"
-                       :address "Ny adress"}
-        replacement (atom nil)]
-    (with-redefs [storage/replace-object!
-                  (fn [opened updated]
-                    (reset! replacement [opened updated]))]
-      (let [updated-object
-            (main/autosave-open-object! opened-object current-state)]
-        (is (= {:name "Nytt namn"
-                :address "Ny adress"
-                :calculation {:loan 1000000.0}}
-               updated-object))
-        (is (= [opened-object updated-object] @replacement))))))

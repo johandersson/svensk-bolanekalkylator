@@ -990,7 +990,7 @@
                 frame "Kunde inte öppna länken." "Länkfel"
                 JOptionPane/ERROR_MESSAGE)))))))
 
-    (add-row! form "Objektnamn *:" name-f)
+    (add-row! form "Objektnamn (krävs för att spara):" name-f)
     (add-row! form "Adress:" address-f)
     (add-row! form "Kommentar (max 4 000 tecken):" comment-scroll-pane)
     (add-row! form "Annonsens webbadress:" listing-url-f)
