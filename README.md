@@ -18,9 +18,6 @@ objekt som är vilket och vilka lägenheter eller villor du har tittat på.
 Objekt kan öppnas från objektmenyn, ändringar autosparas och bilder stöder
 JPEG och PNG upp till 8 MB och 20 megapixlar.
 
-Objektnamn är det enda fält som krävs. KALP-fält och KALP-resultat sparas
-inte i objektet.
-
 ## Köra programmet
 
 Java och [Leiningen](https://leiningen.org/) krävs.
