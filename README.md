@@ -1,4 +1,4 @@
-# Svensk bolånekalkylator
+# Svensk bolånekalkylator och hjälp i bostadssökandet
 
 En skrivbordsapplikation för bolånekalkyl, hushållsekonomi och jämförelse
 av bostadsobjekt.
