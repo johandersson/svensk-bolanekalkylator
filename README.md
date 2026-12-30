@@ -3,8 +3,8 @@
 Det är svårt att hålla reda på alla lägenheter och villor när man är på jakt efter bostad 
 och svårt att beräkna om man verkligen har råd med ett bostadslån och om kalkylen är realistisk.
 
-Detta program hjälper till med detta, det är en skrivbordsapplikation för bolånekalkyl, hushållsekonomi och jämförelse
-av bostadsobjekt.
+Detta program hjälper till med detta, det är en skrivbordsapplikation för att spara och hålla reda på alla objekt,
+att göra en bolånekalkyl, och stämma av detta på ett ekonomiskt sätt med hushållsekonomin.
 
 Beräkna lånebelopp, belåningsgrad, ränta, amortering, skattereduktion och
 månadskostnad. Under **Kvar att leva på (KALP)** kan du testa ränteläget
