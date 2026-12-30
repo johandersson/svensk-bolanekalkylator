@@ -1,6 +1,9 @@
 # Svensk bolånekalkylator och hjälp i bostadssökandet
 
-En skrivbordsapplikation för bolånekalkyl, hushållsekonomi och jämförelse
+Det är svårt att hålla reda på alla lägenheter och villor när man är på jakt efter bostad 
+och svårt att beräkna om man verkligen har råd med ett bostadslån och om kalkylen är realistisk.
+
+Detta program hjälper till med detta, det är en skrivbordsapplikation för bolånekalkyl, hushållsekonomi och jämförelse
 av bostadsobjekt.
 
 Beräkna lånebelopp, belåningsgrad, ränta, amortering, skattereduktion och
