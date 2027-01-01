@@ -1,6 +1,11 @@
 (ns svensk-bolanekalkylator.main-test
   (:require [clojure.test :refer [deftest is testing]]
             [gui :as gui]
+            [ui-object-dialogs :as object-dialogs]
+            [ui-mortgage-dialogs :as mortgage-dialogs]
+            [ui-kalp :as kalp-ui]
+            [ui-feedback :as feedback]
+            [ui-viewing :as viewing]
             [main :as main]
             [storage :as storage])
   (:import [java.time LocalDateTime]
@@ -73,11 +78,11 @@
    :extra-amort-cb (JCheckBox.)
    :visited-cb (JCheckBox.)
    :archived-cb (JCheckBox.)
-   :viewing (gui/create-viewing-ui)
+   :viewing (viewing/create-viewing-ui)
    :borrower-count-cb (JComboBox. (into-array Integer [(Integer/valueOf 1)]))})
 
 (deftest kalp-prefill-and-session-only-calculation
-  (let [ui (assoc (presentation-ui) :kalp (gui/create-kalp-tab))
+  (let [ui (assoc (presentation-ui) :kalp (kalp-ui/create-kalp-tab))
         fields (get-in ui [:kalp :fields])
         errors (atom [])
         saved-settings (atom nil)]
@@ -96,7 +101,7 @@
     (is (= "5000" (.getText (:fee fields))))
     (.setText (:net-income fields) "40000")
     (.setText (:living-cost fields) "12000")
-    (with-redefs [gui/show-error! (fn [& args] (swap! errors conj args))
+    (with-redefs [feedback/show-error! (fn [& args] (swap! errors conj args))
                   storage/save-kalp-settings! #(reset! saved-settings %)]
       (is (map? (main/calculate-kalp! ui)))
       (is (= {:net-income 40000.0 :benefits 0.0 :stress-interest 7.0
@@ -126,7 +131,7 @@
 
 (deftest saved-object-restores-related-kalp-inputs-only
   (let [ui (merge (presentation-ui)
-                  {:kalp (gui/create-kalp-tab)
+                  {:kalp (kalp-ui/create-kalp-tab)
                    :borrower-count-cb (JComboBox. (into-array Integer
                                                               [(Integer/valueOf 1)
                                                                (Integer/valueOf 2)]))
@@ -158,7 +163,7 @@
     (is (= "1400000.0" (.getText (:loan fields))))))
 
 (deftest restores-only-independent-kalp-settings
-  (let [ui (assoc (presentation-ui) :kalp (gui/create-kalp-tab))
+  (let [ui (assoc (presentation-ui) :kalp (kalp-ui/create-kalp-tab))
         fields (get-in ui [:kalp :fields])]
     (main/restore-kalp-settings!
      ui {:net-income 42000.0 :living-cost 13000.0 :buffer 2000.0
@@ -172,7 +177,7 @@
 (deftest explicit-calculation-presents-fresh-results-every-time
   (let [ui (presentation-ui)
         presentations (atom [])]
-    (with-redefs [gui/show-calculation!
+    (with-redefs [mortgage-dialogs/show-calculation!
                   (fn [frame data details]
                     (swap! presentations conj [frame data details]))]
       (main/calculate-and-present! ui)
@@ -200,10 +205,10 @@
         errors (atom [])]
     (main/calculate-ui! ui)
     (.setText (:p-price-f ui) "")
-    (with-redefs [gui/show-calculation! (fn [& _]
-                                          (is false "No results dialog on invalid input"))
-                  gui/show-error! (fn [_ title message]
-                                    (swap! errors conj [title message]))]
+    (with-redefs [mortgage-dialogs/show-calculation! (fn [& _]
+                                                       (is false "No results dialog on invalid input"))
+                  feedback/show-error! (fn [_ title message]
+                                         (swap! errors conj [title message]))]
       (main/calculate-and-present! ui))
     (is (= "Fel: Fyll i köpeskilling." (.getText (:results ui))))
     (is (= [["Kontrollera uppgifterna" "Fel: Fyll i köpeskilling."]]
@@ -228,9 +233,9 @@
                                             [(Integer/valueOf 1)
                                              (Integer/valueOf 2)]))
                 (.setSelectedItem (Integer/valueOf 2)))}]
-      (with-redefs [gui/ask-maximum-cost! (fn [_] maximum-cost)
-                    gui/show-error! (fn [_ title message]
-                                      (swap! errors conj [title message]))]
+      (with-redefs [mortgage-dialogs/ask-maximum-cost! (fn [_] maximum-cost)
+                    feedback/show-error! (fn [_ title message]
+                                           (swap! errors conj [title message]))]
         (main/apply-maximum-cost! ui))
       (is (empty? @errors))
       (is (pos? (Double/parseDouble (.getText (:p-price-f ui)))))
@@ -254,11 +259,11 @@
                                           [(Integer/valueOf 1)
                                            (Integer/valueOf 2)]))
               (.setSelectedItem (Integer/valueOf 2)))}]
-    (with-redefs [gui/ask-maximum-cost! (fn [_] "17000")
-                  gui/show-error! (fn [_ title message]
-                                    (swap! errors conj [title message]))
-                  gui/show-info! (fn [_ title message]
-                                   (swap! info-messages conj [title message]))]
+    (with-redefs [mortgage-dialogs/ask-maximum-cost! (fn [_] "17000")
+                  feedback/show-error! (fn [_ title message]
+                                         (swap! errors conj [title message]))
+                  feedback/show-info! (fn [_ title message]
+                                        (swap! info-messages conj [title message]))]
       (main/apply-maximum-cost! ui))
     (is (empty? @errors))
     (is (= 1 (count @info-messages)))
@@ -266,7 +271,7 @@
     (is (= original-result (.getText (:results ui))))))
 
 (deftest creating-new-object-from-startup-dialog-keeps-blank-object
-  (with-redefs [gui/choose-object! (fn [_ _] :new-object)]
+  (with-redefs [object-dialogs/choose-object! (fn [_ _] :new-object)]
     (is (nil? (main/choose-startup-object
                nil
                [{:name "Sparat objekt"}])))))
@@ -297,9 +302,9 @@
         opened (atom nil)]
     (is (= "2030-06-01 14:00" (:upcoming upcoming)))
     (is (nil? (:upcoming past)))
-    (is (.contains (gui/object-list-label upcoming) "&#9745;"))
-    (is (.contains (gui/object-list-label upcoming) "#059669"))
-    (is (.contains (gui/object-list-label {:label "Hus <1> & 2"})
+    (is (.contains (object-dialogs/object-list-label upcoming) "&#9745;"))
+    (is (.contains (object-dialogs/object-list-label upcoming) "#059669"))
+    (is (.contains (object-dialogs/object-list-label {:label "Hus <1> & 2"})
                    "Hus &lt;1&gt; &amp; 2"))
     (is (= "Ogiltigt datum"
            (:upcoming (main/object-entry 0 {:name "Fel" :viewing-at "2030-02-30T12:00"} now))))
@@ -310,7 +315,7 @@
     (main/refresh-objects-menu! menu objects #(reset! opened [%1 %2]) toggle)
     (.doClick (.getItem menu 0))
     (is (= [(first objects) "Arkiv"] @opened))
-    (with-redefs [gui/choose-object! (fn [_ entries]
-                                       (is (= [0 1 2] (mapv :index entries)))
-                                       1)]
+    (with-redefs [object-dialogs/choose-object! (fn [_ entries]
+                                                  (is (= [0 1 2] (mapv :index entries)))
+                                                  1)]
       (is (= [(second objects) "Aktiv"] (main/choose-startup-object nil objects))))))

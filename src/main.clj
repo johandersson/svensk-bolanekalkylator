@@ -3,6 +3,13 @@
   (:require [calculator :as calc]
             [storage :as store]
             [gui :as gui]
+            [ui-object-dialogs :as object-dialogs]
+            [ui-mortgage-dialogs :as mortgage-dialogs]
+            [ui-about :as about-ui]
+            [ui-kalp :as kalp-ui]
+            [ui-image :as image-ui]
+            [ui-feedback :as feedback]
+            [ui-viewing :as viewing]
             [kalp :as kalp]
             [object-search :as object-search]
             [clojure.string :as str])
@@ -191,7 +198,7 @@
 
 (defn calculate-and-present! [ui]
   (if-let [calculation (calculate-ui! ui)]
-    (gui/show-calculation!
+    (mortgage-dialogs/show-calculation!
      (:frame ui)
      calculation
      {:object-name (.getText (:name-f ui))
@@ -201,17 +208,17 @@
       :interest (slider-interest (:rate-slider ui))
       :monthly-fee (parse-number (:fee-f ui))
       :monthly-operating-cost (parse-number (:op-cost-f ui))})
-    (gui/show-error! (:frame ui) "Kontrollera uppgifterna"
-                     (.getText (:results ui)))))
+    (feedback/show-error! (:frame ui) "Kontrollera uppgifterna"
+                          (.getText (:results ui)))))
 
 (defn apply-maximum-cost! [ui]
-  (when-let [input (gui/ask-maximum-cost! (:frame ui))]
+  (when-let [input (mortgage-dialogs/ask-maximum-cost! (:frame ui))]
     (try
       (let [maximum-cost (parse-number-text input)]
         (if-not (pos? maximum-cost)
-          (gui/show-error! (:frame ui)
-                           "Ogiltig månadsgräns"
-                           "Ange ett belopp som är större än noll.")
+          (feedback/show-error! (:frame ui)
+                                "Ogiltig månadsgräns"
+                                "Ange ett belopp som är större än noll.")
           (let [extra-amortization? (.isSelected (:extra-amort-cb ui))
                 annual-income (if extra-amortization?
                                 (parse-number
@@ -233,7 +240,7 @@
                       extra-amortization?
                       (int (.getSelectedItem (:borrower-count-cb ui))))]
               (if (< purchase-price original-purchase-price)
-                (gui/show-info!
+                (feedback/show-info!
                  (:frame ui)
                  "Ingen ändring gjordes"
                  (str "Den angivna månadsgränsen skulle sänka "
@@ -241,12 +248,12 @@
                 (do
                   (.setText (:p-price-f ui) (format "%.0f" purchase-price))
                   (calculate-ui! ui)))
-              (gui/show-error!
+              (feedback/show-error!
                (:frame ui)
                "Månadsgränsen är för låg"
                "Gränsen täcker inte månadsavgiften och driftskostnaden.")))))
       (catch Exception _
-        (gui/show-error!
+        (feedback/show-error!
          (:frame ui)
          "Kontrollera uppgifterna"
          "Ange giltiga belopp i månadsgränsen och kalkylens obligatoriska fält.")))))
@@ -272,7 +279,7 @@
                   :interest (slider-interest (:rate-slider ui))
                   :extra? (.isSelected (:extra-amort-cb ui))}]
       (when (or reset? (not= source @(:source-state kalp-ui)))
-        (gui/show-kalp-source! kalp-ui (:name source))
+        (kalp-ui/show-kalp-source! kalp-ui (:name source))
         (when reset?
           (.setSelected (:tax-cb kalp-ui) false))
         (let [calculation (calculate-ui! ui)
@@ -285,11 +292,11 @@
           (doseq [[key value] values]
             (.setText (get (:fields kalp-ui) key) value)))
         (reset! (:source-state kalp-ui) source)
-        (gui/clear-kalp-result! kalp-ui)))))
+        (kalp-ui/clear-kalp-result! kalp-ui)))))
 
 (defn calculate-kalp! [ui]
   (let [kalp-ui (:kalp ui)]
-    (gui/clear-kalp-result! kalp-ui)
+    (kalp-ui/clear-kalp-result! kalp-ui)
     (try
       (let [inputs (into {} (map (fn [[key label _]]
                                    [key (parse-number
@@ -298,19 +305,19 @@
             data (kalp/calculate
                   (assoc inputs :include-tax-reduction?
                          (.isSelected (:tax-cb kalp-ui))))]
-        (gui/show-kalp-result! kalp-ui data)
+        (kalp-ui/show-kalp-result! kalp-ui data)
         (try
           (store/save-kalp-settings!
            (select-keys inputs kalp-household-input-keys))
           (catch Exception _
-            (gui/show-error!
+            (feedback/show-error!
              (:frame ui)
              "Kunde inte spara KALP-uppgifterna"
              "Beräkningen är klar, men hushållsuppgifterna kunde inte sparas.")))
         data)
       (catch IllegalArgumentException e
-        (gui/show-error! (:frame ui) "Kontrollera KALP-uppgifterna"
-                         (.getMessage e))
+        (feedback/show-error! (:frame ui) "Kontrollera KALP-uppgifterna"
+                              (.getMessage e))
         nil))))
 
 (defn restore-object! [ui object]
@@ -318,13 +325,13 @@
     (restore-field! (get ui field-key) object object-key))
   (gui/show-link! (:listing-link ui) (:listing-url object))
   (when-let [image-ui (:image ui)]
-    (gui/set-object-images! image-ui
-                            (if (contains? object :images)
-                              (:images object)
-                              (if-let [image (:image-data object)] [image] []))))
+    (image-ui/set-object-images! image-ui
+                                 (if (contains? object :images)
+                                   (:images object)
+                                   (if-let [image (:image-data object)] [image] []))))
   (.setSelected (:visited-cb ui) (boolean (:visited? object)))
   (.setSelected (:archived-cb ui) (boolean (:archived? object)))
-  (gui/restore-viewing! (:viewing ui) (:viewing-at object))
+  (viewing/restore-viewing! (:viewing ui) (:viewing-at object))
 
   (when-let [value (:interest-slider-value object)]
     (.setValue (:rate-slider ui) (int value)))
@@ -354,7 +361,7 @@
     :images (if-let [image (:image ui)] @(:data image) [])
     :visited? (.isSelected (:visited-cb ui))
     :archived? (.isSelected (:archived-cb ui))
-    :viewing-at (gui/viewing-value (:viewing ui))
+    :viewing-at (viewing/viewing-value (:viewing ui))
     :extra-amortization? (.isSelected (:extra-amort-cb ui))}))
 
 (defn object-from-ui [ui calculation]
@@ -376,8 +383,8 @@
    :visited? (:visited? object)
    :archived? (:archived? object)
    :upcoming (when-let [value (:viewing-at object)]
-               (if (gui/valid-viewing-value? value)
-                 (when (.isAfter (LocalDateTime/parse value gui/viewing-format) now)
+               (if (viewing/valid-viewing-value? value)
+                 (when (.isAfter (LocalDateTime/parse value viewing/viewing-format) now)
                    (str/replace value "T" " "))
                  "Ogiltigt datum"))})
 
@@ -393,7 +400,7 @@
         (.add objects-menu empty-item))
       (doseq [[index object] visible]
         (let [label (object-label index object)
-              item (JMenuItem. (gui/object-list-label (object-entry index object now)))]
+              item (JMenuItem. (object-dialogs/object-list-label (object-entry index object now)))]
           (.addActionListener
            item
            (reify java.awt.event.ActionListener
@@ -409,7 +416,7 @@
   (let [labels (mapv object-label (range) objects)
         now (LocalDateTime/now)
         entries (mapv #(object-entry %1 %2 now) (range) objects)
-        selected-index (gui/choose-object! frame entries)]
+        selected-index (object-dialogs/choose-object! frame entries)]
     (when (int? selected-index)
       [(nth objects selected-index)
        (nth labels selected-index)])))
@@ -423,7 +430,7 @@
    JOptionPane/WARNING_MESSAGE))
 
 (defn- show-storage-error! [frame title ^IOException error]
-  (gui/show-error! frame title (.getMessage error)))
+  (feedback/show-error! frame title (.getMessage error)))
 
 (defn- create-autosave-timer []
   (Timer. 5000 nil))
@@ -456,13 +463,13 @@
                (activate-object! object label persisted-object frame))
               ([object label persisted-object owner]
                (cond
-                 (not (gui/valid-viewing-value? (:viewing-at object)))
-                 (gui/show-error! owner "Ogiltigt visningsdatum"
-                                  "Objektet kan inte öppnas eftersom dess sparade visningsdatum eller tid är ogiltig.")
+                 (not (viewing/valid-viewing-value? (:viewing-at object)))
+                 (feedback/show-error! owner "Ogiltigt visningsdatum"
+                                       "Objektet kan inte öppnas eftersom dess sparade visningsdatum eller tid är ogiltig.")
 
                  (and (contains? object :images) (not (vector? (:images object))))
-                 (gui/show-error! owner "Ogiltiga bilddata"
-                                  "Objektet kan inte öppnas eftersom dess bildlista är ogiltig.")
+                 (feedback/show-error! owner "Ogiltiga bilddata"
+                                       "Objektet kan inte öppnas eftersom dess bildlista är ogiltig.")
 
                  :else
                  (let [autosave-running? (.isRunning autosave-timer)]
@@ -492,16 +499,16 @@
 
                    (str/blank? object-name)
                    (when-not automatic?
-                     (gui/show-error! owner "Objektnamn saknas"
-                                      "Ange ett namn för objektet innan du sparar det.")
+                     (feedback/show-error! owner "Objektnamn saknas"
+                                           "Ange ett namn för objektet innan du sparar det.")
                      (.requestFocusInWindow (:name-f ui))
                      false)
 
-                   (not (gui/valid-viewing-value? (:viewing-at state)))
+                   (not (viewing/valid-viewing-value? (:viewing-at state)))
                    (do
                      (when-not (and automatic? (= state @failed-autosave-state))
-                       (gui/show-error! owner "Ogiltig visningstid"
-                                        "Den valda tiden finns inte på grund av sommartidsomställningen. Välj en annan tid."))
+                       (feedback/show-error! owner "Ogiltig visningstid"
+                                             "Den valda tiden finns inte på grund av sommartidsomställningen. Välj en annan tid."))
                      (when automatic? (reset! failed-autosave-state state))
                      false)
 
@@ -527,7 +534,7 @@
                          (refresh-objects-menu!
                           objects-menu saved-objects switch-object! show-archived-item)
                          (when-not automatic?
-                           (gui/show-toast! owner "Sparat!"))
+                           (feedback/show-toast! owner "Sparat!"))
                          true)
                        (catch IOException e
                          (reset! failed-autosave-state state)
@@ -570,14 +577,14 @@
             (delete-current! []
               (when-let [object @saved-object]
                 (let [label (object-label 0 object)]
-                  (when (gui/confirm-delete! (:frame ui) label)
+                  (when (object-dialogs/confirm-delete! (:frame ui) label)
                     (try
                       (let [remaining-objects (store/delete-object! @saved-object)]
                         (reset! current-objects remaining-objects)
                         (refresh-objects-menu!
                          objects-menu remaining-objects switch-object! show-archived-item)
                         (activate-object! new-object "Nytt objekt" nil)
-                        (gui/show-toast! frame "Raderat!"))
+                        (feedback/show-toast! frame "Raderat!"))
                       (catch IOException e
                         (show-storage-error! frame "Kunde inte radera objektet" e)))))))]
       (.setDefaultCloseOperation frame WindowConstants/DO_NOTHING_ON_CLOSE)
@@ -669,15 +676,15 @@
               (if-let [object (get @current-objects index)]
                 (switch-object! object (object-label index object) owner)
                 (do
-                  (gui/show-error! owner "Objektet saknas"
-                                   "Objektet finns inte längre. Sök igen.")
+                  (feedback/show-error! owner "Objektet saknas"
+                                        "Objektet finns inte längre. Sök igen.")
                   false)))))))
 
       (.addActionListener
        about-item
        (reify java.awt.event.ActionListener
          (actionPerformed [_ _]
-           (gui/show-about! (:frame ui)))))
+           (about-ui/show-about! (:frame ui)))))
 
       (.addActionListener
        save-btn

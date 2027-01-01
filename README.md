@@ -52,6 +52,17 @@ lein test
 Sparade objekt lagras utanför Git-arkivet i användarens lokala
 applikationsdata.
 
+## Utveckling
+
+Huvudfönstret sätts ihop i [gui.clj](src/gui.clj). Gränssnittet för bilder,
+visningar och KALP ligger i [ui_image.clj](src/ui_image.clj),
+[ui_viewing.clj](src/ui_viewing.clj) respektive [ui_kalp.clj](src/ui_kalp.clj).
+Dialogerna är uppdelade på [objekt](src/ui_object_dialogs.clj),
+[bolånekalkyl](src/ui_mortgage_dialogs.clj) och [hjälp](src/ui_about.clj).
+Gemensamma komponenter, meddelanden och stilar finns i
+[ui_components.clj](src/ui_components.clj), [ui_feedback.clj](src/ui_feedback.clj)
+och [ui_style.clj](src/ui_style.clj).
+
 ## Licens
 
 Copyright (C) 2026 Johan Andersson.

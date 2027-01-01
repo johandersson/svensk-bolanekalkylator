@@ -2,6 +2,10 @@
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.java.io :as io]
             [gui :as gui]
+            [ui-object-dialogs :as object-dialogs]
+            [ui-image :as image-ui]
+            [ui-feedback :as feedback]
+            [ui-viewing :as viewing]
             [main :as main]
             [object-image :as image]
             [storage :as store])
@@ -225,9 +229,9 @@
                (with-redefs-fn
                  {#'gui/create-ui #(reset! ui (create-ui))
                   #'main/create-autosave-timer #(reset! autosave (Timer. 60000 nil))
-                  #'gui/choose-object! (fn [_ _] 0)
-                  #'gui/show-toast! (fn [_ _])
-                  #'gui/show-error! (fn [owner title message] (swap! errors conj [owner title message]))
+                  #'object-dialogs/choose-object! (fn [_ _] 0)
+                  #'feedback/show-toast! (fn [_ _])
+                  #'feedback/show-error! (fn [owner title message] (swap! errors conj [owner title message]))
                   #'main/confirm-save! (fn [owner] (swap! confirmations conj owner) @answer)}
                  (fn []
                    (try
@@ -299,10 +303,10 @@
              (with-redefs-fn
                {#'gui/create-ui #(reset! ui (create-ui))
                 #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
-                #'gui/show-toast! (fn [_ _])
-                #'gui/choose-object! (fn [_ entries]
-                                       (swap! choices conj entries)
-                                       0)}
+                #'feedback/show-toast! (fn [_ _])
+                #'object-dialogs/choose-object! (fn [_ entries]
+                                                  (swap! choices conj entries)
+                                                  0)}
                (fn []
                  (try
                    (main/init-app)
@@ -310,7 +314,7 @@
                    (.doClick (:save-btn @ui))
                    (.doClick (:visited-cb @ui))
                    (.doClick (:archived-cb @ui))
-                   (gui/restore-viewing! (:viewing @ui) "2030-05-12T15:30")
+                   (viewing/restore-viewing! (:viewing @ui) "2030-05-12T15:30")
                    (doseq [listener (.getActionListeners @timer)]
                      (.actionPerformed listener nil))
                    (is (= {:visited? true :archived? true :viewing-at "2030-05-12T15:30"}
@@ -326,11 +330,11 @@
                    (is (= 1 (count @choices)))
                    (is (.isSelected (:visited-cb @ui)))
                    (is (.isSelected (:archived-cb @ui)))
-                   (is (= "2030-05-12T15:30" (gui/viewing-value (:viewing @ui))))
+                   (is (= "2030-05-12T15:30" (viewing/viewing-value (:viewing @ui))))
                    (.doClick (:new-object-item @ui))
                    (is (not (.isSelected (:visited-cb @ui))))
                    (is (not (.isSelected (:archived-cb @ui))))
-                   (is (nil? (gui/viewing-value (:viewing @ui))))
+                   (is (nil? (viewing/viewing-value (:viewing @ui))))
                    (finally
                      (when (some-> @ui :frame .isDisplayable)
                        (close!)))))))))))))
@@ -354,20 +358,20 @@
                  (with-redefs-fn
                    {#'gui/create-ui #(reset! ui (create-ui))
                     #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
-                    #'gui/show-toast! (fn [_ _])
-                    #'gui/show-error! (fn [_ title message] (swap! errors conj [title message]))
+                    #'feedback/show-toast! (fn [_ _])
+                    #'feedback/show-error! (fn [_ title message] (swap! errors conj [title message]))
                     #'main/confirm-save! (constantly JOptionPane/NO_OPTION)}
                    (fn []
                      (try
                        (main/init-app)
                        (.setText (:name-f @ui) "Test")
                        (.doClick (:save-btn @ui))
-                       (gui/restore-viewing! (:viewing @ui) "2030-03-30T02:30")
+                       (viewing/restore-viewing! (:viewing @ui) "2030-03-30T02:30")
                        (.setValue (get-in @ui [:viewing :date])
                                   (Date/from (.toInstant (.atZone
                                                           (LocalDateTime/parse "2030-03-31T12:00")
                                                           (ZoneId/systemDefault)))))
-                       (is (= "2030-03-31T02:30" (gui/viewing-value (:viewing @ui))))
+                       (is (= "2030-03-31T02:30" (viewing/viewing-value (:viewing @ui))))
                        (dotimes [_ 2]
                          (doseq [listener (.getActionListeners @timer)]
                            (.actionPerformed listener nil)))
@@ -395,13 +399,13 @@
              (with-redefs-fn
                {#'gui/create-ui #(reset! ui (create-ui))
                 #'main/create-autosave-timer #(reset! autosave-timer (Timer. 60000 nil))
-                #'gui/show-toast! (fn [_ _])}
+                #'feedback/show-toast! (fn [_ _])}
                (fn []
                  (try
                    (main/init-app)
                    (.setText (:name-f @ui) "Testbostad")
                    (.doClick (:save-btn @ui))
-                   (let [dialog (gui/create-comment-dialog (:frame @ui) (:comment-f @ui))
+                   (let [dialog (object-dialogs/create-comment-dialog (:frame @ui) (:comment-f @ui))
                          editor (first (filter #(instance? javax.swing.JTextArea %)
                                                (tree-seq #(instance? java.awt.Container %)
                                                          #(seq (.getComponents ^java.awt.Container %))
@@ -442,11 +446,11 @@
                (with-redefs-fn
                  {#'gui/create-ui #(reset! current-ui (create-ui))
                   #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
-                  #'gui/choose-images! (fn [_] @selected-files)
-                  #'gui/show-toast! (fn [_ _])
-                  #'gui/show-error! (fn [_ title message]
-                                      (swap! errors conj [title message]))
-                  #'gui/choose-object! (fn [_ _] 0)
+                  #'image-ui/choose-images! (fn [_] @selected-files)
+                  #'feedback/show-toast! (fn [_ _])
+                  #'feedback/show-error! (fn [_ title message]
+                                           (swap! errors conj [title message]))
+                  #'object-dialogs/choose-object! (fn [_ _] 0)
                   #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
                  (fn []
                    (try
@@ -562,9 +566,9 @@
                  (with-redefs-fn
                    {#'gui/create-ui #(reset! ui (create-ui))
                     #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
-                    #'gui/choose-images! (fn [_] @selected)
-                    #'gui/show-toast! (fn [_ _])
-                    #'gui/show-error! (fn [_ title message] (swap! errors conj [title message]))
+                    #'image-ui/choose-images! (fn [_] @selected)
+                    #'feedback/show-toast! (fn [_ _])
+                    #'feedback/show-error! (fn [_ title message] (swap! errors conj [title message]))
                     #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
                    (fn []
                      (try
@@ -721,8 +725,8 @@
              (with-redefs-fn
                {#'gui/create-ui #(reset! current-ui (create-ui))
                 #'main/create-autosave-timer #(reset! current-timer (Timer. 60000 nil))
-                #'gui/show-toast! (fn [_ _])
-                #'gui/show-error! (fn [_ _ message] (swap! errors conj message))
+                #'feedback/show-toast! (fn [_ _])
+                #'feedback/show-error! (fn [_ _ message] (swap! errors conj message))
                 #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
                (fn []
                  (try

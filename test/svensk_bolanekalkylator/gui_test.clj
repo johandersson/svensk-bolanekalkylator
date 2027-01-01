@@ -3,7 +3,14 @@
             [clojure.test :refer [deftest is]]
             [kalp :as kalp]
             [svensk-bolanekalkylator.kalp-test :as kalp-test]
-            [gui :as gui])
+            [gui :as gui]
+            [ui-object-dialogs :as object-dialogs]
+            [ui-mortgage-dialogs :as mortgage-dialogs]
+            [ui-about :as about-ui]
+            [ui-kalp :as kalp-ui]
+            [ui-image :as image-ui]
+            [ui-feedback :as feedback]
+            [ui-viewing :as viewing])
   (:import [java.awt Container GraphicsEnvironment]
            [java.awt.datatransfer Clipboard DataFlavor]
            [java.awt.event ActionEvent WindowEvent]
@@ -29,11 +36,11 @@
   (let [original-zone (TimeZone/getDefault)]
     (try
       (TimeZone/setDefault (TimeZone/getTimeZone "Europe/Stockholm"))
-      (let [viewing (gui/create-viewing-ui)]
-        (is (nil? (gui/viewing-value viewing)))
+      (let [viewing (viewing/create-viewing-ui)]
+        (is (nil? (viewing/viewing-value viewing)))
         (is (not (.isEnabled (:date viewing))))
-        (gui/restore-viewing! viewing "2030-05-12T15:30")
-        (is (= "2030-05-12T15:30" (gui/viewing-value viewing)))
+        (viewing/restore-viewing! viewing "2030-05-12T15:30")
+        (is (= "2030-05-12T15:30" (viewing/viewing-value viewing)))
         (is (.isEnabled (:date viewing)))
         (doseq [[spinner position] [[(:date viewing) 9] [(:time viewing) 4]]]
           (let [editor (.getEditor spinner)
@@ -42,14 +49,14 @@
                                            (components spinner)))]
             (.setCaretPosition (.getTextField editor) position)
             (.doClick ^JButton next-button)))
-        (is (= "2030-05-13T15:31" (gui/viewing-value viewing)))
+        (is (= "2030-05-13T15:31" (viewing/viewing-value viewing)))
         (.doClick (:enabled viewing))
-        (is (nil? (gui/viewing-value viewing)))
+        (is (nil? (viewing/viewing-value viewing)))
         (is (not (.isEnabled (:time viewing))))
-        (is (gui/valid-viewing-value? nil))
-        (is (gui/valid-viewing-value? "2030-05-12T15:30"))
-        (is (not (gui/valid-viewing-value? "2030-02-30T15:30")))
-        (is (not (gui/valid-viewing-value? "2030-03-31T02:30"))))
+        (is (viewing/valid-viewing-value? nil))
+        (is (viewing/valid-viewing-value? "2030-05-12T15:30"))
+        (is (not (viewing/valid-viewing-value? "2030-02-30T15:30")))
+        (is (not (viewing/valid-viewing-value? "2030-03-31T02:30"))))
       (finally (TimeZone/setDefault original-zone)))))
 
 (deftest startup-list-toggles-archived-and-selects-the-correct-object
@@ -84,7 +91,7 @@
          (try
            (.setRepeats timer false)
            (.start timer)
-           (is (= 0 (gui/choose-object! frame entries)))
+           (is (= 0 (object-dialogs/choose-object! frame entries)))
            (finally
              (.stop timer)
              (.dispose frame))))))))
@@ -99,11 +106,11 @@
     (is (.endsWith (.getText field) "bb"))))
 
 (deftest invalid-saved-image-is-reported-and-preserved
-  (let [ui (gui/create-object-image-ui nil)
+  (let [ui (image-ui/create-object-image-ui nil)
         errors (atom [])]
-    (with-redefs [gui/show-error! (fn [_ title message]
-                                    (swap! errors conj [title message]))]
-      (gui/set-object-images! ui ["invalid!"])
+    (with-redefs [feedback/show-error! (fn [_ title message]
+                                         (swap! errors conj [title message]))]
+      (image-ui/set-object-images! ui ["invalid!"])
       (is (= ["invalid!"] @(:data ui)))
       (is (nil? @(:picture ui)))
       (is (= 1 (count @errors)))
@@ -122,11 +129,11 @@
                        (.encodeToString (Base64/getEncoder) (.toByteArray output))))
         first-image (make-image 0xff0000)
         last-image (make-image 0x0000ff)
-        ui (gui/create-object-image-ui nil)
+        ui (image-ui/create-object-image-ui nil)
         errors (atom [])]
-    (with-redefs [gui/show-error! (fn [_ title message]
-                                    (swap! errors conj [title message]))]
-      (gui/set-object-images! ui [first-image "invalid!" last-image])
+    (with-redefs [feedback/show-error! (fn [_ title message]
+                                         (swap! errors conj [title message]))]
+      (image-ui/set-object-images! ui [first-image "invalid!" last-image])
       (is (= 0xff0000 (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture ui) 0 0))))
       (is (.contains (.getText (:count-label ui)) "3 bilder"))
       (.doClick (:remove-btn ui))
@@ -205,8 +212,8 @@
            (finally (.dispose frame))))))))
 
 (deftest about-help-covers-every-major-function
-  (let [titles (set (map first gui/about-help-sections))
-        help-text (apply str (map second gui/about-help-sections))]
+  (let [titles (set (map first about-ui/about-help-sections))
+        help-text (apply str (map second about-ui/about-help-sections))]
     (is (= #{"Bolånekalkyl" "Maximal boendekostnad" "Kvar att leva på"
              "Spara och hantera objekt" "Resultat och jämförelse"}
            titles))
@@ -214,15 +221,15 @@
     (is (.contains help-text "bankens kreditpr"))))
 
 (deftest about-card-text-wraps-within-card
-  (doseq [[title body] gui/about-help-sections]
-    (let [card (#'gui/help-section title body)
+  (doseq [[title body] about-ui/about-help-sections]
+    (let [card (#'about-ui/help-section title body)
           body-label (last (filter #(instance? JLabel %)
                                    (components card)))]
       (is (<= (.width (.getPreferredSize ^JLabel body-label))
-              gui/about-text-width)
+              about-ui/about-text-width)
           title)
       (is (.contains (.getText ^JLabel body-label)
-                     (str "width='" gui/about-text-width "'"))
+                     (str "width='" about-ui/about-text-width "'"))
           title))))
 
 (deftest calculation-dialog-layout-and-lifecycle
@@ -246,7 +253,7 @@
            (doseq [size [940 820]
                    close-method [:button :escape :window]]
              (.setSize frame size size)
-             (let [dialog (gui/create-calculation-dialog frame data details)
+             (let [dialog (mortgage-dialogs/create-calculation-dialog frame data details)
                    root-pane (.getRootPane dialog)
                    clipboard (Clipboard. "test")
                    toasts (atom [])
@@ -262,8 +269,8 @@
                                                   (= "Kopiera till urklipp"
                                                      (.getText ^JButton %)))
                                             (components (.getContentPane dialog))))]
-                                (with-redefs [gui/system-clipboard (fn [] clipboard)
-                                              gui/show-toast!
+                                (with-redefs [feedback/system-clipboard (fn [] clipboard)
+                                              feedback/show-toast!
                                               (fn [owner message]
                                                 (swap! toasts conj [owner message]))]
                                   (.doClick ^JButton copy-btn))
@@ -278,7 +285,7 @@
                                     (is (.contains ^String copied label) label)))
                                 (is (= [[dialog "Sparad till urklipp!"]] @toasts))
                                 (is (.isShowing dialog))
-                                (gui/show-toast! dialog "Sparad till urklipp!")
+                                (feedback/show-toast! dialog "Sparad till urklipp!")
                                 (let [toast (first (.getOwnedWindows dialog))]
                                   (is (some? toast))
                                   (when toast
@@ -343,27 +350,27 @@
                  (SecurityException. "denied")]]
     (let [messages (atom [])
           toasts (atom [])]
-      (with-redefs [gui/system-clipboard (fn [] (throw error))
-                    gui/show-error! (fn [& args] (swap! messages conj args))
-                    gui/show-toast! (fn [& args] (swap! toasts conj args))]
-        (gui/copy-to-clipboard! nil "Exact text"))
+      (with-redefs [feedback/system-clipboard (fn [] (throw error))
+                    feedback/show-error! (fn [& args] (swap! messages conj args))
+                    feedback/show-toast! (fn [& args] (swap! toasts conj args))]
+        (feedback/copy-to-clipboard! nil "Exact text"))
       (is (= 1 (count @messages)))
       (is (= "Kunde inte kopiera" (second (first @messages))))
       (is (empty? @toasts)))))
 
 (deftest kalp-result-can-be-copied
-  (let [ui (gui/create-kalp-tab)
+  (let [ui (kalp-ui/create-kalp-tab)
         clipboard (Clipboard. "kalp-test")
         toasts (atom [])]
-    (gui/show-kalp-result! ui (kalp/calculate kalp-test/inputs))
+    (kalp-ui/show-kalp-result! ui (kalp/calculate kalp-test/inputs))
     (let [copy-btn (first (filter
                            #(and (instance? JButton %)
                                  (= "Kopiera till urklipp" (.getText ^JButton %)))
                            (components (:result ui))))]
       (is (some? copy-btn))
-      (with-redefs [gui/system-clipboard (fn [] clipboard)
-                    gui/show-toast! (fn [owner message]
-                                      (swap! toasts conj [owner message]))]
+      (with-redefs [feedback/system-clipboard (fn [] clipboard)
+                    feedback/show-toast! (fn [owner message]
+                                           (swap! toasts conj [owner message]))]
         (.doClick ^JButton copy-btn))
       (let [copied (.getData clipboard DataFlavor/stringFlavor)]
         (is (.startsWith ^String copied
@@ -402,7 +409,7 @@
            (.setSelectedIndex tabs 1)
            (is (= "Beräkna Kvar att leva på" (.getText (:calc-btn kalp-ui))))
            (is (not (.isSelected (:tax-cb kalp-ui))))
-           (gui/show-kalp-result! kalp-ui (kalp/calculate kalp-test/inputs))
+           (kalp-ui/show-kalp-result! kalp-ui (kalp/calculate kalp-test/inputs))
            (doseq [size [940 820]]
              (.setSize frame size size)
              (.validate frame)
@@ -433,14 +440,14 @@
                      (component-labels (:result kalp-ui))))
            (.setText (get-in kalp-ui [:fields :net-income]) "50000")
            (is (zero? (.getComponentCount (:result kalp-ui))))
-           (gui/show-kalp-result! kalp-ui
-                                  (kalp/calculate
-                                   (assoc kalp-test/inputs :net-income 30000.0)))
+           (kalp-ui/show-kalp-result! kalp-ui
+                                      (kalp/calculate
+                                       (assoc kalp-test/inputs :net-income 30000.0)))
            (is (some #(.contains ^String % "Underskott")
                      (component-labels (:result kalp-ui))))
-           (gui/show-kalp-result! kalp-ui
-                                  (kalp/calculate
-                                   (assoc kalp-test/inputs :net-income 39000.0)))
+           (kalp-ui/show-kalp-result! kalp-ui
+                                      (kalp/calculate
+                                       (assoc kalp-test/inputs :net-income 39000.0)))
            (is (some #(.contains ^String % "utan marginal")
                      (component-labels (:result kalp-ui))))
            (.doClick (:tax-cb kalp-ui))
