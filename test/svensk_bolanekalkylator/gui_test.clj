@@ -1,5 +1,6 @@
 (ns svensk-bolanekalkylator.gui-test
   (:require [calculator :as calc]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
             [kalp :as kalp]
             [svensk-bolanekalkylator.kalp-test :as kalp-test]
@@ -31,6 +32,22 @@
        (filter #(instance? JLabel %))
        (map #(.getText ^JLabel %))
        set))
+
+(deftest application-icon-is-readable
+  (let [resource (io/resource "icons/app-icon.png")]
+    (is (some? resource))
+    (when resource
+      (let [image (#'gui/application-icon)]
+        (is (some? image))
+        (when image
+          (is (= [512 512] [(.getWidth image) (.getHeight image)]))))))
+  (with-redefs [io/resource (constantly nil)]
+    (is (thrown-with-msg? IllegalStateException #"ikon saknas"
+                          (#'gui/application-icon))))
+  (let [non-image (io/resource "icons/HEROICONS-LICENSE.txt")]
+    (with-redefs [io/resource (constantly non-image)]
+      (is (thrown-with-msg? IllegalStateException #"ikon kan inte läsas"
+                            (#'gui/application-icon))))))
 
 (deftest optional-viewing-picker-validates-and-round-trips
   (let [original-zone (TimeZone/getDefault)]
@@ -162,6 +179,7 @@
                                      (components (.getContentPane frame))))
              long-comment (apply str (repeat 120 "En lång kommentarrad.\n"))]
          (try
+           (is (some? (.getIconImage frame)))
            (is (some? open-btn))
            (.setText field long-comment)
            (doseq [size [820 940]]

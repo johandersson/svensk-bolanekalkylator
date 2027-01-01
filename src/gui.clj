@@ -1,5 +1,6 @@
 (ns gui
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [ui-components :refer [scrollable-panel add-row!]]
             [ui-image :as image-ui]
             [ui-kalp :as kalp-ui]
@@ -11,6 +12,7 @@
   (:import [java.awt BorderLayout Color Desktop Dimension Font GridLayout Insets]
            [java.awt.event InputEvent KeyEvent]
            [java.net URI]
+           [javax.imageio ImageIO]
            [javax.swing AbstractAction BorderFactory JCheckBox JCheckBoxMenuItem JComboBox JComponent
             JEditorPane JFrame JLabel JMenu JMenuBar JMenuItem JOptionPane JPanel JScrollPane JSlider
             JTabbedPane JTextArea JTextField KeyStroke SwingConstants UIManager]
@@ -18,6 +20,12 @@
            [javax.swing.text AbstractDocument DocumentFilter]))
 
 (def comment-max-length 40000)
+
+(defn- application-icon []
+  (let [resource (or (io/resource "icons/app-icon.png")
+                     (throw (IllegalStateException. "Programmets ikon saknas.")))]
+    (or (ImageIO/read ^java.net.URL resource)
+        (throw (IllegalStateException. "Programmets ikon kan inte läsas.")))))
 
 (defn limit-text-length! [field max-length]
   (let [document ^AbstractDocument (.getDocument field)]
@@ -219,6 +227,7 @@
         image-ui (image-ui/create-object-image-ui frame)
         kalp-ui (kalp-ui/create-kalp-tab)]
 
+    (.setIconImage frame (application-icon))
     (.setDefaultCloseOperation frame JFrame/EXIT_ON_CLOSE)
     (.setSize frame 940 940)
     (.setMinimumSize frame (Dimension. 820 820))

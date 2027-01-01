@@ -70,3 +70,7 @@ och [ui_style.clj](src/ui_style.clj).
 Copyright (C) 2026 Johan Andersson.
 
 Projektet distribueras under [GNU General Public License version 3](LICENSE.md).
+
+Programikonen bygger på [Home-ikonen från Heroicons](https://github.com/tailwindlabs/heroicons/blob/master/optimized/24/solid/home.svg),
+Copyright © Tailwind Labs, Inc., och har anpassats med färg och bakgrund.
+Heroicons distribueras under [MIT-licensen](resources/icons/HEROICONS-LICENSE.txt).
