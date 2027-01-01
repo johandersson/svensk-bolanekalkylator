@@ -7,7 +7,10 @@
   (:import [java.awt Container GraphicsEnvironment]
            [java.awt.datatransfer Clipboard DataFlavor]
            [java.awt.event ActionEvent WindowEvent]
-           [java.util TimeZone]
+           [java.awt.image BufferedImage]
+           [java.io ByteArrayOutputStream]
+           [java.util Base64 TimeZone]
+           [javax.imageio ImageIO]
            [javax.swing JButton JCheckBox JComponent JDialog JFrame JLabel JList KeyStroke SwingUtilities Timer
             JTextArea JTextField WindowConstants]))
 
@@ -109,6 +112,35 @@
       (.doClick (:remove-btn ui))
       (is (empty? @(:data ui)))
       (is (not (.isEnabled (:remove-btn ui)))))))
+
+(deftest gallery-preserves-other-images-when-a-cover-is-invalid
+  (let [make-image (fn [color]
+                     (let [picture (BufferedImage. 1 1 BufferedImage/TYPE_INT_RGB)
+                           output (ByteArrayOutputStream.)]
+                       (.setRGB picture 0 0 color)
+                       (ImageIO/write picture "png" output)
+                       (.encodeToString (Base64/getEncoder) (.toByteArray output))))
+        first-image (make-image 0xff0000)
+        last-image (make-image 0x0000ff)
+        ui (gui/create-object-image-ui nil)
+        errors (atom [])]
+    (with-redefs [gui/show-error! (fn [_ title message]
+                                    (swap! errors conj [title message]))]
+      (gui/set-object-images! ui [first-image "invalid!" last-image])
+      (is (= 0xff0000 (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture ui) 0 0))))
+      (is (.contains (.getText (:count-label ui)) "3 bilder"))
+      (.doClick (:remove-btn ui))
+      (is (= ["invalid!" last-image] @(:data ui)))
+      (is (nil? @(:picture ui)))
+      (is (= 1 (count @errors)))
+      (is (.isEnabled (:preview-btn ui)))
+      (.doClick (:remove-btn ui))
+      (is (= [last-image] @(:data ui)))
+      (is (= 0x0000ff (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture ui) 0 0))))
+      (is (= "1 bild" (.getText (:count-label ui))))
+      (.doClick (:remove-btn ui))
+      (is (empty? @(:data ui)))
+      (is (not (.isEnabled (:preview-btn ui)))))))
 
 (deftest expanded-comment-editor-works-with-the-form
   (when-not (GraphicsEnvironment/isHeadless)

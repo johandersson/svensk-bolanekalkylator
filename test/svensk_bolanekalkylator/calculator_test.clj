@@ -55,6 +55,37 @@
       (is (approximately= 4950.0 (:monthly-tax-reduction one-borrower)))
       (is (approximately= 5700.0 (:monthly-tax-reduction two-borrowers))))))
 
+(deftest amortization-thresholds-are-strict
+  (testing "the 50 and 70 percent loan-to-value thresholds"
+    (doseq [[loan expected] [[500000.0 0.0] [500001.0 1.0]
+                             [700000.0 1.0] [700001.0 2.0]]]
+      (let [result (calculator/calculate-loan
+                    1000000.0 (- 1000000.0 loan) 4.0 0.0 0.0 1000000.0
+                    30.0 21.0 false)]
+        (is (= expected (:basic-amortization-percent result)) (str "loan: " loan)))))
+  (testing "extra amortization starts above, not at, 4.5 times annual income"
+    (doseq [[income enabled? expected] [[200000.0 true 0.0]
+                                        [199999.0 true 1.0]
+                                        [199999.0 false 0.0]]]
+      (let [result (calculator/calculate-loan
+                    1000000.0 100000.0 4.0 0.0 0.0 income
+                    30.0 21.0 enabled?)]
+        (is (= expected (:extra-amortization-percent result))
+            (str "income: " income ", enabled: " enabled?))))))
+
+(deftest interest-and-tax-boundaries
+  (testing "interest stops accruing when the declining balance is repaid"
+    (is (approximately= 14.0
+                        (calculator/annual-interest-on-declining-balance
+                         1000.0 0.12 600.0))))
+  (testing "the tax reduction changes rate only above each borrower's threshold"
+    (doseq [[interest borrowers expected] [[100000.0 1 30000.0]
+                                           [100001.0 1 30000.21]
+                                           [200000.0 1 51000.0]
+                                           [200000.0 2 60000.0]]]
+      (is (approximately= expected (calculator/tax-reduction interest borrowers))
+          (str "interest: " interest ", borrowers: " borrowers)))))
+
 (deftest maximum-purchase-price-test
   (let [{:keys [down-payment interest monthly-fee operating-cost annual-income
                 tax-low tax-high extra-amortization?]} calculation-parameters
@@ -72,3 +103,15 @@
       (is (nil? (calculator/maximum-purchase-price
                  5000.0 down-payment interest monthly-fee operating-cost
                  annual-income tax-low tax-high extra-amortization?))))))
+
+(deftest maximum-price-respects-amortization-step
+  (let [cost (fn [price]
+               (:monthly-payment-after-tax
+                (calculator/calculate-loan
+                 price 300000.0 4.0 4000.0 1000.0 1000000.0 30.0 21.0 false)))
+        maximum-cost (/ (+ (cost 1000000.0) (cost 1000001.0)) 2.0)
+        price (calculator/maximum-purchase-price
+               maximum-cost 300000.0 4.0 4000.0 1000.0 1000000.0 30.0 21.0 false)]
+    (is (= 1000000.0 price))
+    (is (<= (cost price) maximum-cost))
+    (is (> (cost (inc price)) maximum-cost))))

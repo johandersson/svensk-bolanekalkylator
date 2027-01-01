@@ -20,10 +20,14 @@
         (with-redefs [image/max-pixels 100]
           (is (thrown? IOException (image/decode-image encoded))))
         (with-redefs [image/max-bytes 8]
-          (is (thrown? IOException (image/read-image-file file))))
+          (is (thrown? IOException (image/read-image-file file)))
+          (is (thrown? IOException (image/decode-image encoded))))
         (is (thrown? IOException (image/decode-image "invalid!"))))
       (is (ImageIO/write picture "jpg" file))
       (is (= 32 (.getWidth (image/decode-image (image/read-image-file file)))))
+      (is (ImageIO/write picture "gif" file))
+      (is (thrown-with-msg? IOException #"JPEG- eller PNG"
+                            (image/read-image-file file)))
       (spit file "Not an image")
       (is (thrown? IOException (image/read-image-file file)))
       (finally (.delete (io/file file))))))

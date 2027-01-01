@@ -22,6 +22,18 @@
                (JComboBox. (into-array Integer [(Integer/valueOf 1)])))))
     (is (= "Fel: Fyll i köpeskilling." (.getText results)))))
 
+(deftest numeric-input-validates-finiteness-and-localized-decimals
+  (is (= 1234.5 (main/parse-number (JTextField. " 1234,5 ") "ränta")))
+  (doseq [[input message] [["  " "Fyll i ränta."]
+                           ["abc" "Ange ett giltigt tal för ränta."]
+                           ["NaN" "Ange ett giltigt tal för ränta."]
+                           ["Infinity" "Ange ett giltigt tal för ränta."]
+                           ["1e309" "Ange ett giltigt tal för ränta."]]]
+    (is (thrown-with-msg? IllegalArgumentException
+                          (re-pattern (java.util.regex.Pattern/quote message))
+                          (main/parse-number (JTextField. input) "ränta"))
+        input)))
+
 (deftest income-is-required-only-for-extra-amortization
   (let [calculate (fn [extra-amortization?]
                     (let [results (JTextArea.)
@@ -287,6 +299,10 @@
     (is (nil? (:upcoming past)))
     (is (.contains (gui/object-list-label upcoming) "&#9745;"))
     (is (.contains (gui/object-list-label upcoming) "#059669"))
+    (is (.contains (gui/object-list-label {:label "Hus <1> & 2"})
+                   "Hus &lt;1&gt; &amp; 2"))
+    (is (= "Ogiltigt datum"
+           (:upcoming (main/object-entry 0 {:name "Fel" :viewing-at "2030-02-30T12:00"} now))))
     (main/refresh-objects-menu! menu objects #(reset! opened [%1 %2]) toggle)
     (.doClick (.getItem menu 0))
     (is (= [(second objects) "Aktiv"] @opened))

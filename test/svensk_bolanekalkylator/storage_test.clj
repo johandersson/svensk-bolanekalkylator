@@ -43,6 +43,24 @@
           (is (= [legacy-object new-object]
                  (store/load-objects))))))))
 
+(deftest current-settings-take-precedence-over-legacy-data
+  (with-temp-storage
+    (fn []
+      (let [legacy {:name "Äldre objekt"}
+            current {:objects [{:name "Aktuellt objekt"}]
+                     :kalp-settings {:net-income 42000.0}}]
+        (spit store/legacy-settings-file (pr-str legacy))
+        (.mkdirs (.getParentFile (io/file store/settings-file)))
+        (spit store/settings-file (pr-str current))
+        (is (= (:objects current) (store/load-objects)))
+        (is (= (:kalp-settings current) (store/load-kalp-settings)))
+        (let [invalid "{:objects nil}"]
+          (spit store/settings-file invalid)
+          (is (thrown? IOException (store/load-objects)))
+          (is (thrown? IOException (store/save-object! {:name "Nytt"})))
+          (is (= invalid (slurp store/settings-file)))
+          (is (= (pr-str legacy) (slurp store/legacy-settings-file))))))))
+
 (deftest round-trips-complete-objects
   (with-temp-storage
     (fn []
@@ -144,6 +162,14 @@
         (is (thrown? IOException
                      (store/replace-object! {:name "Original"} {:name "Edited"})))
         (is (= [other-object] (store/load-objects)))))))
+
+(deftest deleting-a-missing-object-preserves-saved-data
+  (with-temp-storage
+    (fn []
+      (let [saved {:name "Bostad" :comment "Oförändrad"}]
+        (store/save-object! saved)
+        (is (thrown? IOException (store/delete-object! {:name "Saknas"})))
+        (is (= [saved] (store/load-objects)))))))
 
 (deftest duplicate-names-do-not-overwrite-objects
   (with-temp-storage
