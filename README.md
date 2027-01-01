@@ -1,7 +1,10 @@
-# Svensk bolånekalkylator
+# Svensk bolånekalkylator och hjälp i bostadssökandet
 
-En skrivbordsapplikation för bolånekalkyl, hushållsekonomi och jämförelse
-av bostadsobjekt.
+Det är svårt att hålla reda på alla lägenheter och villor när man är på jakt efter bostad 
+och svårt att beräkna om man verkligen har råd med ett bostadslån och om kalkylen är realistisk.
+
+Detta program hjälper till med detta, det är en skrivbordsapplikation (för Windows, Mac och Linux) för att spara och hålla reda på alla objekt,
+att göra en bolånekalkyl, och stämma av detta på ett ekonomiskt sätt med hushållsekonomin.
 
 Beräkna lånebelopp, belåningsgrad, ränta, amortering, skattereduktion och
 månadskostnad. Under **Kvar att leva på (KALP)** kan du testa ränteläget
@@ -27,9 +30,6 @@ objekt och datum och tid för kommande visningar. Arkivera objekt för att
 dölja dem i listan; välj **Visa arkiverade** för att visa dem igen. Ta bort
 arkivmarkeringen i objektet för att återställa det. I väljarna klickar du på
 år, månad, dag, timme eller minut och ändrar värdet med pilarna.
-
-Objektnamn är det enda fält som krävs. KALP-fält och KALP-resultat sparas
-inte i objektet.
 
 ## Köra programmet
 
