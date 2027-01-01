@@ -7,6 +7,7 @@
             [clojure.string :as str])
   (:import [java.awt.event WindowAdapter]
            [java.io IOException]
+           [java.time LocalDateTime]
            [javax.swing JMenuItem JOptionPane SwingUtilities Timer WindowConstants]))
 
 (defn parse-number
@@ -316,7 +317,13 @@
     (restore-field! (get ui field-key) object object-key))
   (gui/show-link! (:listing-link ui) (:listing-url object))
   (when-let [image-ui (:image ui)]
-    (gui/set-object-image! image-ui (:image-data object)))
+    (gui/set-object-images! image-ui
+                            (if (contains? object :images)
+                              (:images object)
+                              (if-let [image (:image-data object)] [image] []))))
+  (.setSelected (:visited-cb ui) (boolean (:visited? object)))
+  (.setSelected (:archived-cb ui) (boolean (:archived? object)))
+  (gui/restore-viewing! (:viewing ui) (:viewing-at object))
 
   (when-let [value (:interest-slider-value object)]
     (.setValue (:rate-slider ui) (int value)))
@@ -343,7 +350,10 @@
               field-keys))
    {:interest-slider-value (.getValue (:rate-slider ui))
     :borrower-count (int (.getSelectedItem (:borrower-count-cb ui)))
-    :image-data (some-> ui :image :data deref)
+    :images (if-let [image (:image ui)] @(:data image) [])
+    :visited? (.isSelected (:visited-cb ui))
+    :archived? (.isSelected (:archived-cb ui))
+    :viewing-at (gui/viewing-value (:viewing ui))
     :extra-amortization? (.isSelected (:extra-amort-cb ui))}))
 
 (defn object-from-ui [ui calculation]
@@ -359,27 +369,46 @@
       (not (str/blank? address)) address
       :else (str "Objekt " (inc index)))))
 
-(defn refresh-objects-menu! [objects-menu objects load-object!]
+(defn object-entry [index object now]
+  {:index index
+   :label (object-label index object)
+   :visited? (:visited? object)
+   :archived? (:archived? object)
+   :upcoming (when-let [value (:viewing-at object)]
+               (if (gui/valid-viewing-value? value)
+                 (when (.isAfter (LocalDateTime/parse value gui/viewing-format) now)
+                   (str/replace value "T" " "))
+                 "Ogiltigt datum"))})
+
+(defn refresh-objects-menu! [objects-menu objects load-object! show-archived-item]
   (.removeAll objects-menu)
-  (if (empty? objects)
-    (let [empty-item (JMenuItem. "Inga sparade objekt")]
-      (.setEnabled empty-item false)
-      (.add objects-menu empty-item))
-    (doseq [[index object] (map-indexed vector objects)]
-      (let [label (object-label index object)
-            item (JMenuItem. label)]
-        (.addActionListener
-         item
-         (reify java.awt.event.ActionListener
-           (actionPerformed [_ _]
-             (load-object! object label))))
-        (.add objects-menu item))))
+  (let [visible (filterv #(or (.isSelected show-archived-item)
+                              (not (:archived? (second %))))
+                         (map-indexed vector objects))
+        now (LocalDateTime/now)]
+    (if (empty? visible)
+      (let [empty-item (JMenuItem. "Inga synliga objekt")]
+        (.setEnabled empty-item false)
+        (.add objects-menu empty-item))
+      (doseq [[index object] visible]
+        (let [label (object-label index object)
+              item (JMenuItem. (gui/object-list-label (object-entry index object now)))]
+          (.addActionListener
+           item
+           (reify java.awt.event.ActionListener
+             (actionPerformed [_ _]
+               (load-object! object label))))
+          (.add objects-menu item)))))
+  (.addSeparator objects-menu)
+  (.add objects-menu show-archived-item)
   (.revalidate objects-menu)
   (.repaint objects-menu))
 
 (defn choose-startup-object [frame objects]
   (let [labels (mapv object-label (range) objects)
-        selected-index (gui/choose-object! frame labels)]
+        now (LocalDateTime/now)
+        entries (mapv #(object-entry %1 %2 now) (range) objects)
+        selected-index (gui/choose-object! frame entries)]
     (when (int? selected-index)
       [(nth objects selected-index)
        (nth labels selected-index)])))
@@ -412,6 +441,8 @@
         rate-slider      (:rate-slider ui)
         rate-label       (:rate-label ui)
         objects-menu     (:objects-menu ui)
+        show-archived-item (:show-archived-item ui)
+        current-objects  (atom objects)
         new-object       (editable-state ui)
         saved-state      (atom new-object)
         saved-object     (atom nil)
@@ -419,18 +450,28 @@
         autosave-timer   (create-autosave-timer)]
     (restore-kalp-settings! ui kalp-settings)
     (letfn [(activate-object! [object label persisted-object]
-              (let [autosave-running? (.isRunning autosave-timer)]
-                (.stop autosave-timer)
-                (try
-                  (restore-object! ui (merge new-object object))
-                  (gui/show-current-object! ui label)
-                  (reset! saved-object persisted-object)
-                  (reset! failed-autosave-state nil)
-                  (.setEnabled delete-btn (some? persisted-object))
-                  (reset! saved-state (editable-state ui))
-                  (finally
-                    (when autosave-running?
-                      (.start autosave-timer))))))
+              (cond
+                (not (gui/valid-viewing-value? (:viewing-at object)))
+                (gui/show-error! frame "Ogiltigt visningsdatum"
+                                 "Objektet kan inte öppnas eftersom dess sparade visningsdatum eller tid är ogiltig.")
+
+                (and (contains? object :images) (not (vector? (:images object))))
+                (gui/show-error! frame "Ogiltiga bilddata"
+                                 "Objektet kan inte öppnas eftersom dess bildlista är ogiltig.")
+
+                :else
+                (let [autosave-running? (.isRunning autosave-timer)]
+                  (.stop autosave-timer)
+                  (try
+                    (restore-object! ui (merge (dissoc new-object :images) object))
+                    (gui/show-current-object! ui label)
+                    (reset! saved-object persisted-object)
+                    (reset! failed-autosave-state nil)
+                    (.setEnabled delete-btn (some? persisted-object))
+                    (reset! saved-state (editable-state ui))
+                    (finally
+                      (when autosave-running?
+                        (.start autosave-timer)))))))
             (save-current! [automatic?]
               (let [state (editable-state ui)
                     object-name (str/trim (:name state))]
@@ -448,11 +489,20 @@
                     (.requestFocusInWindow (:name-f ui))
                     false)
 
+                  (not (gui/valid-viewing-value? (:viewing-at state)))
+                  (do
+                    (when-not (and automatic? (= state @failed-autosave-state))
+                      (gui/show-error! frame "Ogiltig visningstid"
+                                       "Den valda tiden finns inte på grund av sommartidsomställningen. Välj en annan tid."))
+                    (when automatic? (reset! failed-autosave-state state))
+                    false)
+
                   :else
                   (let [calculation (calculate-ui! ui)
-                        object (merge @saved-object
-                                      (object-from-ui ui calculation)
-                                      {:name object-name})]
+                        object (dissoc (merge @saved-object
+                                              (object-from-ui ui calculation)
+                                              {:name object-name})
+                                       :image-data)]
                     (when-not calculation
                       (.setText (:results ui) ""))
                     (try
@@ -465,8 +515,9 @@
                         (.setEnabled delete-btn true)
                         (reset! saved-state state)
                         (reset! failed-autosave-state nil)
+                        (reset! current-objects saved-objects)
                         (refresh-objects-menu!
-                         objects-menu saved-objects switch-object!)
+                         objects-menu saved-objects switch-object! show-archived-item)
                         (when-not automatic?
                           (gui/show-toast! frame "Sparat!"))
                         true)
@@ -510,8 +561,9 @@
                   (when (gui/confirm-delete! (:frame ui) label)
                     (try
                       (let [remaining-objects (store/delete-object! @saved-object)]
+                        (reset! current-objects remaining-objects)
                         (refresh-objects-menu!
-                         objects-menu remaining-objects switch-object!)
+                         objects-menu remaining-objects switch-object! show-archived-item)
                         (activate-object! new-object "Nytt objekt" nil)
                         (gui/show-toast! frame "Raderat!"))
                       (catch IOException e
@@ -524,7 +576,12 @@
            (when (may-leave-current?)
              (.stop autosave-timer)
              (.dispose frame)))))
-      (refresh-objects-menu! objects-menu objects switch-object!)
+      (refresh-objects-menu! objects-menu objects switch-object! show-archived-item)
+      (.addActionListener
+       show-archived-item
+       (reify java.awt.event.ActionListener
+         (actionPerformed [_ _]
+           (refresh-objects-menu! objects-menu @current-objects switch-object! show-archived-item))))
       (gui/bind-save-shortcut! frame #(save-current! false))
       (.addActionListener
        autosave-timer
@@ -534,13 +591,14 @@
       (.start autosave-timer)
 
       (cond
-        (= 1 (count objects)) (activate-object! (first objects)
-                                                (object-label 0 (first objects))
-                                                (first objects))
-        (< 1 (count objects)) (when-let [[object label]
-                                         (choose-startup-object
-                                          (:frame ui) objects)]
-                                (activate-object! object label object)))
+        (and (= 1 (count objects)) (not (:archived? (first objects))))
+        (activate-object! (first objects)
+                          (object-label 0 (first objects))
+                          (first objects))
+        (seq objects) (when-let [[object label]
+                                 (choose-startup-object
+                                  (:frame ui) objects)]
+                        (activate-object! object label object)))
 
       (update-rate-label! rate-label rate-slider)
 

@@ -3,7 +3,8 @@
             [gui :as gui]
             [main :as main]
             [storage :as storage])
-  (:import [javax.swing JCheckBox JComboBox JSlider JTextArea JTextField]))
+  (:import [java.time LocalDateTime]
+           [javax.swing JCheckBox JCheckBoxMenuItem JComboBox JMenu JSlider JTextArea JTextField]))
 
 (deftest blank-calculation-fields-show-a-useful-error
   (let [results (JTextArea.)]
@@ -58,6 +59,9 @@
    :income-f (JTextField.)
    :rate-slider (doto (JSlider.) (.setValue 80))
    :extra-amort-cb (JCheckBox.)
+   :visited-cb (JCheckBox.)
+   :archived-cb (JCheckBox.)
+   :viewing (gui/create-viewing-ui)
    :borrower-count-cb (JComboBox. (into-array Integer [(Integer/valueOf 1)]))})
 
 (deftest kalp-prefill-and-session-only-calculation
@@ -100,7 +104,8 @@
       (is (not (contains? state :kalp)))
       (is (= (set (concat (map second main/field-keys)
                           [:interest-slider-value :borrower-count
-                           :image-data :extra-amortization? :calculation :result-text]))
+                           :images :extra-amortization? :visited? :archived?
+                           :viewing-at :calculation :result-text]))
              (set (keys object)))))
     (.setText (:net-income fields) "40000")
     (main/prefill-kalp! ui true)
@@ -253,3 +258,43 @@
     (is (nil? (main/choose-startup-object
                nil
                [{:name "Sparat objekt"}])))))
+
+(deftest viewing-status-and-archiving-are-restored-and-reset
+  (let [ui (merge (presentation-ui)
+                  {:listing-link (javax.swing.JEditorPane.)
+                   :rate-label (javax.swing.JLabel.)}
+                  (into {} (map (fn [[key _]] [key (JTextField.)]) main/field-keys)))
+        object {:name "Visad" :visited? true :archived? true
+                :viewing-at "2030-05-12T15:30"}]
+    (main/restore-object! ui object)
+    (is (= (select-keys object [:visited? :archived? :viewing-at])
+           (select-keys (main/editable-state ui) [:visited? :archived? :viewing-at])))
+    (main/restore-object! ui {:name "Äldre objekt"})
+    (is (= {:visited? false :archived? false :viewing-at nil}
+           (select-keys (main/editable-state ui) [:visited? :archived? :viewing-at])))))
+
+(deftest object-list-filters-and-retains-original-selection
+  (let [objects [{:name "Arkiv" :archived? true}
+                 {:name "Aktiv" :visited? true :viewing-at "2030-06-01T14:00"}
+                 {:name "Tidigare" :viewing-at "2020-06-01T14:00"}]
+        now (LocalDateTime/parse "2029-01-01T12:00")
+        upcoming (main/object-entry 1 (second objects) now)
+        past (main/object-entry 2 (last objects) now)
+        menu (JMenu.)
+        toggle (JCheckBoxMenuItem. "Visa arkiverade")
+        opened (atom nil)]
+    (is (= "2030-06-01 14:00" (:upcoming upcoming)))
+    (is (nil? (:upcoming past)))
+    (is (.contains (gui/object-list-label upcoming) "&#9745;"))
+    (is (.contains (gui/object-list-label upcoming) "#059669"))
+    (main/refresh-objects-menu! menu objects #(reset! opened [%1 %2]) toggle)
+    (.doClick (.getItem menu 0))
+    (is (= [(second objects) "Aktiv"] @opened))
+    (.setSelected toggle true)
+    (main/refresh-objects-menu! menu objects #(reset! opened [%1 %2]) toggle)
+    (.doClick (.getItem menu 0))
+    (is (= [(first objects) "Arkiv"] @opened))
+    (with-redefs [gui/choose-object! (fn [_ entries]
+                                       (is (= [0 1 2] (mapv :index entries)))
+                                       1)]
+      (is (= [(second objects) "Aktiv"] (main/choose-startup-object nil objects))))))

@@ -7,7 +7,8 @@
   (:import [java.awt Container GraphicsEnvironment]
            [java.awt.datatransfer Clipboard DataFlavor]
            [java.awt.event ActionEvent WindowEvent]
-           [javax.swing JButton JComponent JDialog JFrame JLabel KeyStroke SwingUtilities Timer
+           [java.util TimeZone]
+           [javax.swing JButton JCheckBox JComponent JDialog JFrame JLabel JList KeyStroke SwingUtilities Timer
             JTextArea JTextField WindowConstants]))
 
 (defn components [root]
@@ -20,6 +21,70 @@
        (filter #(instance? JLabel %))
        (map #(.getText ^JLabel %))
        set))
+
+(deftest optional-viewing-picker-validates-and-round-trips
+  (let [original-zone (TimeZone/getDefault)]
+    (try
+      (TimeZone/setDefault (TimeZone/getTimeZone "Europe/Stockholm"))
+      (let [viewing (gui/create-viewing-ui)]
+        (is (nil? (gui/viewing-value viewing)))
+        (is (not (.isEnabled (:date viewing))))
+        (gui/restore-viewing! viewing "2030-05-12T15:30")
+        (is (= "2030-05-12T15:30" (gui/viewing-value viewing)))
+        (is (.isEnabled (:date viewing)))
+        (doseq [[spinner position] [[(:date viewing) 9] [(:time viewing) 4]]]
+          (let [editor (.getEditor spinner)
+                next-button (first (filter #(and (instance? JButton %)
+                                                 (= "Spinner.nextButton" (.getName ^JButton %)))
+                                           (components spinner)))]
+            (.setCaretPosition (.getTextField editor) position)
+            (.doClick ^JButton next-button)))
+        (is (= "2030-05-13T15:31" (gui/viewing-value viewing)))
+        (.doClick (:enabled viewing))
+        (is (nil? (gui/viewing-value viewing)))
+        (is (not (.isEnabled (:time viewing))))
+        (is (gui/valid-viewing-value? nil))
+        (is (gui/valid-viewing-value? "2030-05-12T15:30"))
+        (is (not (gui/valid-viewing-value? "2030-02-30T15:30")))
+        (is (not (gui/valid-viewing-value? "2030-03-31T02:30"))))
+      (finally (TimeZone/setDefault original-zone)))))
+
+(deftest startup-list-toggles-archived-and-selects-the-correct-object
+  (when-not (GraphicsEnvironment/isHeadless)
+    (SwingUtilities/invokeAndWait
+     (bound-fn []
+       (let [frame (JFrame.)
+             entries [{:index 0 :label "Arkiv" :archived? true}
+                      {:index 1 :label "Aktiv" :visited? true
+                       :upcoming "2030-05-12 15:30"}]
+             timer (Timer.
+                    50
+                    (reify java.awt.event.ActionListener
+                      (actionPerformed [_ _]
+                        (let [dialog (first (filter #(and (instance? JDialog %)
+                                                          (.isShowing ^JDialog %))
+                                                    (.getOwnedWindows frame)))
+                              all (components (.getContentPane ^JDialog dialog))
+                              list (first (filter #(instance? JList %) all))
+                              toggle (first (filter #(and (instance? JCheckBox %)
+                                                          (= "Visa arkiverade" (.getText ^JCheckBox %)))
+                                                    all))]
+                          (try
+                            (is (= 1 (.getSize (.getModel ^JList list))))
+                            (is (.contains (str (.getElementAt (.getModel ^JList list) 0))
+                                           "2030-05-12 15:30"))
+                            (.doClick ^JCheckBox toggle)
+                            (is (= 2 (.getSize (.getModel ^JList list))))
+                            (.setSelectedIndex ^JList list 0)
+                            (.doClick (.getDefaultButton (.getRootPane ^JDialog dialog)))
+                            (finally (.dispose ^JDialog dialog)))))))]
+         (try
+           (.setRepeats timer false)
+           (.start timer)
+           (is (= 0 (gui/choose-object! frame entries)))
+           (finally
+             (.stop timer)
+             (.dispose frame))))))))
 
 (deftest comment-field-is-limited-to-40000-characters
   (let [field (gui/limit-text-length! (JTextField.) gui/comment-max-length)]
@@ -35,13 +100,14 @@
         errors (atom [])]
     (with-redefs [gui/show-error! (fn [_ title message]
                                     (swap! errors conj [title message]))]
-      (gui/set-object-image! ui "invalid!")
-      (is (= "invalid!" @(:data ui)))
+      (gui/set-object-images! ui ["invalid!"])
+      (is (= ["invalid!"] @(:data ui)))
       (is (nil? @(:picture ui)))
       (is (= 1 (count @errors)))
       (is (.isEnabled (:remove-btn ui)))
+      (is (.isEnabled (:preview-btn ui)))
       (.doClick (:remove-btn ui))
-      (is (nil? @(:data ui)))
+      (is (empty? @(:data ui)))
       (is (not (.isEnabled (:remove-btn ui)))))))
 
 (deftest expanded-comment-editor-works-with-the-form
@@ -308,6 +374,23 @@
            (doseq [size [940 820]]
              (.setSize frame size size)
              (.validate frame)
+             (let [instructions (:instructions kalp-ui)
+                   text (:instruction-text kalp-ui)
+                   source (:source-label kalp-ui)
+                   title (first (filter #(and (instance? JLabel %)
+                                              (= "Kvar att leva på" (.getText ^JLabel %)))
+                                        (components (:panel kalp-ui))))
+                   title-bounds (SwingUtilities/convertRectangle
+                                 (.getParent ^JLabel title) (.getBounds ^JLabel title)
+                                 (:panel kalp-ui))
+                   source-bounds (SwingUtilities/convertRectangle
+                                  (.getParent source) (.getBounds source)
+                                  (:panel kalp-ui))]
+               (is (<= (.getHeight instructions) 180))
+               (is (>= (.getHeight text) (.height (.getPreferredSize text))))
+               (is (<= (- (.y source-bounds)
+                          (+ (.y title-bounds) (.height title-bounds)))
+                       8)))
              (doseq [component (components (:panel kalp-ui))
                      :when (instance? JLabel component)]
                (is (>= (.getWidth ^JLabel component)

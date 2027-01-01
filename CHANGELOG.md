@@ -2,7 +2,13 @@
 All notable changes to this project will be documented in this file. This change log follows the conventions of [keepachangelog.com](https://keepachangelog.com/).
 
 ## [Unreleased]
+### Added
+- Flera bilder per objekt, med omslagsbild och bläddring i bildförhandsvisningen.
+- Valfri visningsstatus, datum och tid samt arkivering av bostadsobjekt.
+- Objektlistan visar besökta och kommande visningar och kan visa arkiverade objekt.
+
 ### Changed
+- Kortare och mer kompakt instruktion i KALP-fliken.
 - Förkortade och tydliggjorde README-beskrivningen av bolånekalkylen,
   KALP-kalkylen och den lokala databasen för bostadsobjekt.
 

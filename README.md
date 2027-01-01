@@ -12,11 +12,21 @@ KALP är inspirerad av information från
 och [Konsumentverket](https://www.konsumentverket.se/ekonomi/budgetkalkylen-att-gora-en-budget/).
 
 Appen fungerar också som en egen liten lokal databas för bostadssökandet.
-Spara lägenheter och villor med adress, kommentar, annonslänk, bild,
+Spara lägenheter och villor med adress, kommentar, annonslänk, bilder,
 bolåneuppgifter och beräknat resultat. På så sätt håller du reda på vilket
 objekt som är vilket och vilka lägenheter eller villor du har tittat på.
-Objekt kan öppnas från objektmenyn, ändringar autosparas och bilder stöder
-JPEG och PNG upp till 8 MB och 20 megapixlar.
+Objekt kan öppnas från objektmenyn och ändringar autosparas. Lägg till valfritt
+antal bilder i JPEG eller PNG, högst 8 MB och 20 megapixlar per bild. Den
+första bilden är omslag; i bildförhandsvisningen kan du bläddra mellan bilderna
+och ta bort enskilda bilder. Tar du bort omslaget blir nästa bild omslag.
+Tidigare sparade bilder behålls.
+
+Markera om du har varit på visning och ange vid behov visningsdatum och tid
+med datum- och tidväljarna. I objektlistan visas en grön bock för besökta
+objekt och datum och tid för kommande visningar. Arkivera objekt för att
+dölja dem i listan; välj **Visa arkiverade** för att visa dem igen. Ta bort
+arkivmarkeringen i objektet för att återställa det. I väljarna klickar du på
+år, månad, dag, timme eller minut och ändrar värdet med pilarna.
 
 Objektnamn är det enda fält som krävs. KALP-fält och KALP-resultat sparas
 inte i objektet.

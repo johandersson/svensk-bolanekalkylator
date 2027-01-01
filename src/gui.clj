@@ -11,13 +11,15 @@
            [java.awt.image BufferedImage]
            [java.io IOException]
            [java.net URI]
-           [java.text NumberFormat]
-           [java.util Locale]
+           [java.text NumberFormat SimpleDateFormat]
+           [java.time DateTimeException LocalDateTime ZoneId]
+           [java.time.format DateTimeFormatter ResolverStyle]
+           [java.util Date Locale]
            [javax.swing AbstractAction BorderFactory JButton JCheckBox JComboBox JComponent
-            JDialog JFileChooser JFrame JLabel JPanel JEditorPane JList JMenu JMenuBar
+            JCheckBoxMenuItem JDialog JFileChooser JFrame JLabel JPanel JEditorPane JList JMenu JMenuBar
             JOptionPane JScrollPane JTextArea JTextField SwingConstants JSlider
             JMenuItem KeyStroke UIManager JWindow ListSelectionModel Scrollable
-            Timer WindowConstants JTabbedPane]
+            JSpinner JSpinner$DateEditor SpinnerDateModel Timer WindowConstants JTabbedPane]
            [javax.swing.border AbstractBorder]
            [javax.swing.event DocumentListener HyperlinkEvent$EventType]
            [javax.swing.filechooser FileNameExtensionFilter]
@@ -139,6 +141,61 @@
     (.setForeground label-component text-secondary)
     (.add panel label-component))
   (.add panel component))
+
+(def viewing-format
+  (.withResolverStyle (DateTimeFormatter/ofPattern "uuuu-MM-dd'T'HH:mm")
+                      ResolverStyle/STRICT))
+
+(defn create-viewing-ui []
+  (let [enabled (JCheckBox. "Ange datum och tid")
+        date (JSpinner. (SpinnerDateModel.))
+        time (JSpinner. (SpinnerDateModel.))
+        panel (JPanel. (FlowLayout. FlowLayout/LEFT 6 0))
+        update-enabled! (fn []
+                          (.setEnabled date (.isSelected enabled))
+                          (.setEnabled time (.isSelected enabled)))]
+    (doseq [[spinner pattern] [[date "yyyy-MM-dd"] [time "HH:mm"]]]
+      (let [editor (JSpinner$DateEditor. spinner pattern)]
+        (.setLenient ^SimpleDateFormat (.getFormat editor) false)
+        (.setEditable (.getTextField editor) false)
+        (.setEditor spinner editor)))
+    (.setOpaque panel false)
+    (.setOpaque enabled false)
+    (.add panel enabled)
+    (.add panel date)
+    (.add panel time)
+    (.addActionListener enabled
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _] (update-enabled!))))
+    (update-enabled!)
+    {:panel panel :enabled enabled :date date :time time}))
+
+(defn viewing-value [viewing]
+  (when (.isSelected (:enabled viewing))
+    (let [date-format (SimpleDateFormat. "yyyy-MM-dd")
+          time-format (SimpleDateFormat. "HH:mm")]
+      (str (.format date-format ^Date (.getValue (:date viewing)))
+           "T" (.format time-format ^Date (.getValue (:time viewing)))))))
+
+(defn valid-viewing-value? [value]
+  (or (nil? value)
+      (and (string? value)
+           (try
+             (let [date-time (LocalDateTime/parse value viewing-format)]
+               (not (.isEmpty (.getValidOffsets (.getRules (ZoneId/systemDefault)) date-time))))
+             (catch DateTimeException _ false)))))
+
+(defn restore-viewing! [viewing value]
+  (let [enabled (:enabled viewing)]
+    (if value
+      (let [date-time (LocalDateTime/parse value viewing-format)
+            date (Date/from (.toInstant (.atZone date-time (ZoneId/systemDefault))))]
+        (.setValue (:date viewing) date)
+        (.setValue (:time viewing) date)
+        (.setSelected enabled true))
+      (.setSelected enabled false))
+    (.setEnabled (:date viewing) (.isSelected enabled))
+    (.setEnabled (:time viewing) (.isSelected enabled))))
 
 (defn create-comment-dialog [^Window frame ^JTextArea comment-field]
   (let [dialog (JDialog. frame "Kommentar" Dialog$ModalityType/APPLICATION_MODAL)
@@ -336,73 +393,152 @@
            (.dispose g)))))
     (.setBackground surface)))
 
-(defn set-object-image! [image-ui encoded]
+(defn- display-image! [frame encoded picture placeholder view]
   (try
-    (let [picture (when encoded (object-image/decode-image encoded))]
-      (reset! (:data image-ui) encoded)
-      (reset! (:picture image-ui) picture)
-      (.setText (:placeholder image-ui) (if picture "" "Ingen bild vald"))
-      (.setEnabled (:preview-btn image-ui) (some? picture))
-      (.setEnabled (:remove-btn image-ui) (some? encoded))
-      (.repaint (:view image-ui)))
+    (reset! picture (when encoded (object-image/decode-image encoded)))
+    (.setText placeholder (if encoded "" "Ingen bild vald"))
     (catch IOException e
-      (reset! (:data image-ui) encoded)
-      (reset! (:picture image-ui) nil)
-      (.setText (:placeholder image-ui) "Bilden kunde inte läsas")
-      (.setEnabled (:preview-btn image-ui) false)
-      (.setEnabled (:remove-btn image-ui) true)
-      (.repaint (:view image-ui))
-      (show-error! (:frame image-ui) "Kunde inte läsa bilden" (.getMessage e)))))
+      (reset! picture nil)
+      (.setText placeholder "Bilden kunde inte läsas")
+      (show-error! frame "Kunde inte läsa bilden" (.getMessage e))))
+  (.repaint view))
 
-(defn- choose-image! [frame]
+(defn set-object-images! [image-ui images]
+  (reset! (:data image-ui) images)
+  (display-image! (:frame image-ui) (first images) (:picture image-ui)
+                  (:placeholder image-ui) (:view image-ui))
+  (.setText (:count-label image-ui)
+            (case (count images)
+              0 "Ingen bild"
+              1 "1 bild"
+              (str (count images) " bilder · Visa bilder för att bläddra")))
+  (.setEnabled (:preview-btn image-ui) (boolean (seq images)))
+  (.setEnabled (:remove-btn image-ui) (boolean (seq images))))
+
+(defn- choose-images! [frame]
   (let [chooser (JFileChooser.)]
-    (.setDialogTitle chooser "Välj bild")
+    (.setDialogTitle chooser "Välj bilder")
+    (.setMultiSelectionEnabled chooser true)
     (.setFileFilter chooser
                     (FileNameExtensionFilter. "JPEG- och PNG-bilder"
                                               (into-array String ["jpg" "jpeg" "png"])))
     (when (= JFileChooser/APPROVE_OPTION (.showOpenDialog chooser frame))
-      (.getSelectedFile chooser))))
+      (let [files (vec (.getSelectedFiles chooser))]
+        (if (seq files)
+          files
+          (if-let [file (.getSelectedFile chooser)]
+            [file]
+            (show-error! frame "Ingen bild vald" "Välj minst en bild.")))))))
 
-(defn- show-image-preview! [frame picture]
-  (let [dialog (JDialog. ^Window frame "Bildförhandsvisning"
+(defn- show-image-preview! [image-ui]
+  (let [frame (:frame image-ui)
+        dialog (JDialog. ^Window frame "Bildförhandsvisning"
                          Dialog$ModalityType/APPLICATION_MODAL)
+        index (atom 0)
+        picture (atom nil)
         view (image-view picture)
+        placeholder (JLabel. "" SwingConstants/CENTER)
+        previous-btn (rounded-button "Föregående" blue blue-hover)
+        next-btn (rounded-button "Nästa" blue blue-hover)
+        count-label (JLabel. "" SwingConstants/CENTER)
+        remove-btn (rounded-button "Ta bort bilden" red red-hover)
         close-btn (rounded-button "Stäng" blue blue-hover)
         close-action (proxy [AbstractAction] []
                        (actionPerformed [_] (.dispose dialog)))
-        actions (JPanel. (FlowLayout. FlowLayout/RIGHT))]
+        navigation (JPanel. (FlowLayout. FlowLayout/CENTER 12 4))
+        actions (JPanel. (FlowLayout. FlowLayout/RIGHT 8 4))
+        footer (JPanel. (BorderLayout.))
+        update-preview! (fn []
+                          (let [images @(:data image-ui)
+                                size (count images)]
+                            (if (zero? size)
+                              (.dispose dialog)
+                              (do
+                                (swap! index #(min % (dec size)))
+                                (display-image! (if (.isShowing dialog) dialog frame)
+                                                (nth images @index)
+                                                picture placeholder view)
+                                (.setText count-label (str "Bild " (inc @index) " av " size))
+                                (.setEnabled previous-btn (pos? @index))
+                                (.setEnabled next-btn (< @index (dec size)))))))]
     (.setDefaultCloseOperation dialog WindowConstants/DISPOSE_ON_CLOSE)
-    (.setPreferredSize close-btn (Dimension. 100 42))
+    (.setLayout view (BorderLayout.))
+    (.setForeground placeholder text-secondary)
+    (.add view placeholder BorderLayout/CENTER)
+    (.setFont count-label (Font. ui-font Font/BOLD 14))
+    (.setForeground count-label text-primary)
+    (doseq [[button width] [[previous-btn 130] [next-btn 100]
+                            [remove-btn 150] [close-btn 100]]]
+      (.setPreferredSize button (Dimension. width 42)))
+    (.addActionListener previous-btn
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _]
+                            (swap! index dec)
+                            (update-preview!))))
+    (.addActionListener next-btn
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _]
+                            (swap! index inc)
+                            (update-preview!))))
+    (.addActionListener remove-btn
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _]
+                            (let [images @(:data image-ui)]
+                              (set-object-images! image-ui
+                                                  (into (subvec images 0 @index)
+                                                        (subvec images (inc @index))))
+                              (update-preview!)))))
     (.addActionListener close-btn close-action)
+    (.add navigation previous-btn)
+    (.add navigation count-label)
+    (.add navigation next-btn)
+    (.add actions remove-btn)
     (.add actions close-btn)
+    (.add footer navigation BorderLayout/NORTH)
+    (.add footer actions BorderLayout/SOUTH)
     (.add dialog view BorderLayout/CENTER)
-    (.add dialog actions BorderLayout/SOUTH)
+    (.add dialog footer BorderLayout/SOUTH)
     (.put (.getInputMap (.getRootPane dialog) JComponent/WHEN_IN_FOCUSED_WINDOW)
           (KeyStroke/getKeyStroke KeyEvent/VK_ESCAPE 0) "close-image")
     (.put (.getActionMap (.getRootPane dialog)) "close-image" close-action)
+    (doseq [[key action button] [[KeyEvent/VK_LEFT "previous-image" previous-btn]
+                                 [KeyEvent/VK_RIGHT "next-image" next-btn]]]
+      (.put (.getInputMap (.getRootPane dialog) JComponent/WHEN_IN_FOCUSED_WINDOW)
+            (KeyStroke/getKeyStroke key 0) action)
+      (.put (.getActionMap (.getRootPane dialog)) action
+            (proxy [AbstractAction] []
+              (actionPerformed [_] (.doClick button)))))
     (.setSize dialog (int (min 900 (* 0.9 (.getWidth frame))))
               (int (min 800 (* 0.9 (.getHeight frame)))))
     (.setMinimumSize dialog (Dimension. 400 300))
     (.setLocationRelativeTo dialog frame)
+    (update-preview!)
     (.setVisible dialog true)))
 
 (defn create-object-image-ui [frame]
-  (let [data (atom nil)
+  (let [data (atom [])
         picture (atom nil)
         view (image-view picture)
         placeholder (JLabel. "Ingen bild vald" SwingConstants/CENTER)
-        preview-btn (rounded-button "Visa bild" blue blue-hover)
-        select-btn (rounded-button "Välj bild" blue blue-hover)
-        remove-btn (rounded-button "Ta bort bild" red red-hover)
+        count-label (JLabel. "Ingen bild" SwingConstants/CENTER)
+        preview-btn (rounded-button "Visa bilder" blue blue-hover)
+        select-btn (rounded-button "Lägg till bilder" blue blue-hover)
+        remove-btn (rounded-button "Ta bort omslag" red red-hover)
         controls (JPanel. (GridLayout. 3 1 0 6))
         panel (JPanel. (BorderLayout. 12 0))
+        image-panel (JPanel. (BorderLayout. 0 4))
         image-ui {:frame frame :data data :picture picture :view view
-                  :placeholder placeholder :preview-btn preview-btn
+                  :placeholder placeholder :count-label count-label :preview-btn preview-btn
                   :remove-btn remove-btn :select-btn select-btn :panel panel}]
     (.setLayout view (BorderLayout.))
     (.setForeground placeholder text-secondary)
     (.add view placeholder BorderLayout/CENTER)
     (.setBorder view (rounded-border border-color))
+    (.setForeground count-label text-secondary)
+    (.setFont count-label (Font. ui-font Font/PLAIN 13))
+    (.setOpaque image-panel false)
+    (.add image-panel view BorderLayout/CENTER)
+    (.add image-panel count-label BorderLayout/SOUTH)
     (.setOpaque controls false)
     (doseq [button [select-btn preview-btn remove-btn]]
       (.setPreferredSize button (Dimension. 150 42))
@@ -413,22 +549,30 @@
      select-btn
      (reify java.awt.event.ActionListener
        (actionPerformed [_ _]
-         (when-let [file (choose-image! frame)]
+         (when-let [files (seq (choose-images! frame))]
            (try
-             (set-object-image! image-ui (object-image/read-image-file file))
+             (let [images (mapv (fn [file]
+                                  (try
+                                    (object-image/read-image-file file)
+                                    (catch IOException e
+                                      (throw (IOException.
+                                              (str (.getName file) ": " (.getMessage e)) e)))))
+                                files)]
+               (set-object-images! image-ui (into @data images)))
              (catch IOException e
-               (show-error! frame "Kunde inte lägga till bilden" (.getMessage e))))))))
+               (show-error! frame "Kunde inte lägga till bilder"
+                            (str (.getMessage e) " Inga bilder lades till."))))))))
     (.addActionListener preview-btn
                         (reify java.awt.event.ActionListener
                           (actionPerformed [_ _]
-                            (show-image-preview! frame picture))))
+                            (show-image-preview! image-ui))))
     (.addActionListener remove-btn
                         (reify java.awt.event.ActionListener
                           (actionPerformed [_ _]
-                            (set-object-image! image-ui nil))))
+                            (set-object-images! image-ui (subvec @data 1)))))
     (.setOpaque panel false)
     (.setPreferredSize panel (Dimension. 0 150))
-    (.add panel view BorderLayout/CENTER)
+    (.add panel image-panel BorderLayout/CENTER)
     (.add panel controls BorderLayout/EAST)
     image-ui))
 
@@ -447,9 +591,10 @@
          "marginalerna inför ett bostadsköp eller en räntehöjning, men "
          "ersätter inte bankens kreditprövning.")]
    ["Spara och hantera objekt"
-    (str "Spara flera bostäder med namn, adress, kommentar, annonslänk och bild. "
+    (str "Spara flera bostäder med namn, adress, kommentar, annonslänk och bilder. "
          "Öppna, uppdatera eller radera objekt via menyn; ändringar i ett "
-         "öppnat objekt sparas automatiskt. Öppna kommentaren i ett större "
+         "öppnat objekt sparas automatiskt. Markera visningar och arkivera "
+         "objekt som du vill dölja. Öppna kommentaren i ett större "
          "fönster för att läsa och redigera längre texter.")]
    ["Resultat och jämförelse"
     (str "Öppna den detaljerade kalkylen för en tydlig kostnadsöversikt och "
@@ -814,23 +959,43 @@
     (.setVisible dialog true)
     @value))
 
-(defn choose-object! [frame labels]
+(defn object-list-label [{:keys [label visited? upcoming archived?]}]
+  (str "<html>"
+       (when visited? "<span style='color:#059669;font-size:18px'>&#9745;</span> ")
+       (escape-html label)
+       (when upcoming (str " &nbsp; · &nbsp; Visning: " (escape-html upcoming)))
+       (when archived? " &nbsp; · &nbsp; Arkiverad")
+       "</html>"))
+
+(defn choose-object! [frame entries]
   (let [selected-index (atom nil)
         dialog (JDialog. frame "Öppna objekt" true)
         root (JPanel. (BorderLayout. 0 18))
         heading (JPanel. (GridLayout. 0 1 0 4))
         title (JLabel. "Välj objekt")
         subtitle (JLabel. "Markera ett sparat objekt att öppna")
-        object-list (JList. (into-array String labels))
+        show-archived (JCheckBox. "Visa arkiverade")
+        visible-entries (atom [])
+        object-list (JList.)
         scroll-pane (JScrollPane. object-list)
         actions (JPanel. (FlowLayout. FlowLayout/RIGHT 10 0))
         create-btn (rounded-button "Skapa nytt objekt" green green-hover)
         cancel-btn (rounded-button "Avbryt" (Color. 100 116 139)
                                    (Color. 71 85 105))
         open-btn (rounded-button "Öppna objekt" blue blue-hover)
+        refresh-list! (fn []
+                        (let [visible (filterv #(or (.isSelected show-archived)
+                                                    (not (:archived? %)))
+                                               entries)]
+                          (reset! visible-entries visible)
+                          (.setListData object-list
+                                        (into-array String (map object-list-label visible)))
+                          (when (seq visible)
+                            (.setSelectedIndex object-list 0))))
         open-selected! (fn []
                          (when (<= 0 (.getSelectedIndex object-list))
-                           (reset! selected-index (.getSelectedIndex object-list))
+                           (reset! selected-index
+                                   (:index (nth @visible-entries (.getSelectedIndex object-list))))
                            (.dispose dialog)))]
     (.setDefaultCloseOperation dialog WindowConstants/DISPOSE_ON_CLOSE)
     (.setBackground root background)
@@ -842,9 +1007,14 @@
     (.setForeground subtitle text-secondary)
     (.add heading title)
     (.add heading subtitle)
+    (.setOpaque show-archived false)
+    (.add heading show-archived)
+    (.addActionListener show-archived
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _] (refresh-list!))))
 
     (.setSelectionMode object-list ListSelectionModel/SINGLE_SELECTION)
-    (.setSelectedIndex object-list 0)
+    (refresh-list!)
     (.setVisibleRowCount object-list 7)
     (.setFixedCellHeight object-list 42)
     (.setFont object-list (Font. ui-font Font/PLAIN 15))
@@ -913,26 +1083,30 @@
         result (JPanel. (BorderLayout.))
         source-label (result-label "Bostadsuppgifter hämtas från fliken Bolån."
                                    13 true blue)
-        header (JPanel. (GridLayout. 0 1 0 8))
+        header (JPanel. (BorderLayout. 0 10))
+        heading (JPanel. (BorderLayout. 0 4))
+        instructions (shadow-panel (BorderLayout. 0 5))
+        instruction-text
+        (result-label
+         (str "<html><body width='650'>"
+              "Ange inkomster efter skatt och kostnader per månad för hela hushållet.<br>"
+              "Ta med levnadskostnader, transport, barnomsorg och andra lån. "
+              "Räkna inte el, vatten och försäkring dubbelt.<br>"
+              "Kontrollera amorteringen med banken. Kalkylräntan 7 % är ett ändringsbart exempel.<br>"
+              "Skattereduktion är ett årsgenomsnitt. Kalkylen är inget lånelöfte."
+              "</body></html>")
+         13 false text-secondary)
         scroll (JScrollPane. panel)]
     (.setBackground panel background)
     (.setBorder panel (BorderFactory/createEmptyBorder 20 24 20 24))
     (.setOpaque header false)
-    (.add header (result-label "Kvar att leva på" 26 true text-primary))
-    (.add header source-label)
-    (.add header
-          (result-label
-           (str "<html>Hushållsbudget och stresstest, inte ett lånelöfte.<br>"
-                "Alla kostnader anges per månad. Nettoinkomst är efter skatt.<br>"
-                "Ange levnadskostnader för alla vuxna och barn, anpassat efter ålder.<br>"
-                "Ta med mat, kläder, hygien, fritid och gemensamma hushållskostnader.<br>"
-                "Konsumentverkets belopp inkluderar el, vatten och hemförsäkring.<br>"
-                "Räkna dem inte igen om de ingår i driftskostnad eller avgift.<br>"
-                "Lägg till transport, barnomsorg, vård och andra lån separat.<br>"
-                "Kontrollera amorteringen mot bankens avtal. Den kan ändras här.<br>"
-                "7 % är ett ändringsbart exempel, inte en gemensam bankstandard.<br>"
-                "Skattereduktion är ett årsgenomsnitt, inte automatiskt en månadsutbetalning.</html>")
-           13 false text-secondary))
+    (.setOpaque heading false)
+    (.add heading (result-label "Kvar att leva på" 26 true text-primary) BorderLayout/NORTH)
+    (.add heading source-label BorderLayout/SOUTH)
+    (.add instructions (result-label "Så använder du kalkylen" 15 true blue) BorderLayout/NORTH)
+    (.add instructions instruction-text BorderLayout/CENTER)
+    (.add header heading BorderLayout/NORTH)
+    (.add header instructions BorderLayout/CENTER)
     (doseq [[key label _] kalp/input-fields]
       (add-row! form label (get fields key)))
     (.setOpaque tax-cb false)
@@ -982,6 +1156,7 @@
          (actionPerformed [_ _] (clear-result)))))
     {:panel scroll :fields fields :tax-cb tax-cb :calc-btn calculate-btn
      :source-label source-label
+     :instructions instructions :instruction-text instruction-text
      :result result :source-state (atom nil)}))
 
 (defn show-kalp-source! [ui object-name]
@@ -1068,6 +1243,7 @@
         file-menu (JMenu. "File")
         new-object-item (JMenuItem. "Nytt objekt")
         objects-menu (JMenu. "Objekt")
+        show-archived-item (JCheckBoxMenuItem. "Visa arkiverade")
         help-menu (JMenu. "Hjälp")
         about-item (JMenuItem. "Om Bolånekalkylator")
         rate-slider (JSlider. 0 200 0)
@@ -1080,6 +1256,9 @@
         comment-label (JLabel. "Kommentar:" SwingConstants/LEFT)
         comment-open-btn (rounded-button "Öppna kommentar" blue blue-hover)
         listing-url-f (JTextField.)
+        visited-cb (JCheckBox.)
+        archived-cb (JCheckBox.)
+        viewing-ui (create-viewing-ui)
         listing-link (JEditorPane.)
         current-object-label (JLabel. "Öppet objekt: Nytt objekt"
                                       SwingConstants/CENTER)
@@ -1180,6 +1359,9 @@
     (.add form comment-scroll-pane)
     (add-row! form "Annonsens webbadress:" listing-url-f)
     (add-row! form "Sparad länk:" listing-link)
+    (add-row! form "Varit på visning:" visited-cb)
+    (add-row! form "Visningsdatum och tid:" (:panel viewing-ui))
+    (add-row! form "Arkiverat:" archived-cb)
     (add-row! form "Köpeskilling (kr):" p-price-f)
     (add-row! form "Kontantinsats (kr):" d-pay-f)
     (.add form (JLabel. "Räntesats:"))
@@ -1209,7 +1391,7 @@
           mortgage-panel (JPanel. (BorderLayout.))]
       (.setBackground main-panel background)
       (.setBorder main-panel (BorderFactory/createEmptyBorder 20 24 20 24))
-      (.setPreferredSize main-panel (Dimension. 860 1286))
+      (.setPreferredSize main-panel (Dimension. 860 1450))
       (.setOpaque object-panel false)
       (.add object-panel (:panel image-ui) BorderLayout/NORTH)
       (.add object-panel form BorderLayout/CENTER)
@@ -1264,8 +1446,10 @@
      :maximum-cost-btn maximum-cost-btn :save-btn save-btn
      :delete-btn delete-btn
      :new-object-item new-object-item :objects-menu objects-menu
+     :show-archived-item show-archived-item
      :about-item about-item
      :name-f name-f :address-f address-f :comment-f comment-f
+     :visited-cb visited-cb :archived-cb archived-cb :viewing viewing-ui
      :listing-url-f listing-url-f :listing-link listing-link
      :current-object-label current-object-label
      :rate-slider rate-slider :rate-label rate-label :p-price-f p-price-f

@@ -3,11 +3,14 @@
             [clojure.java.io :as io]
             [gui :as gui]
             [main :as main]
+            [object-image :as image]
             [storage :as store])
-  (:import [java.awt Container GraphicsEnvironment]
+  (:import [java.awt BorderLayout Color Container GraphicsEnvironment]
            [java.awt.event WindowEvent]
            [java.awt.image BufferedImage]
            [java.io IOException]
+           [java.time LocalDateTime ZoneId]
+           [java.util Date TimeZone]
            [javax.imageio ImageIO]
            [javax.swing JButton JDialog JOptionPane SwingUtilities Timer WindowConstants]))
 
@@ -154,6 +157,102 @@
         (is (thrown? IOException (store/replace-object! original renamed)))
         (is (= [original other] (store/load-objects)))))))
 
+(deftest viewing-and-archive-autosave-and-survive-restart
+  (when-not (GraphicsEnvironment/isHeadless)
+    (with-temp-storage
+      (fn []
+        (SwingUtilities/invokeAndWait
+         (bound-fn []
+           (let [create-ui gui/create-ui
+                 ui (atom nil)
+                 timer (atom nil)
+                 choices (atom [])
+                 close! #(let [frame (:frame @ui)]
+                           (.dispatchEvent frame
+                                           (WindowEvent. frame WindowEvent/WINDOW_CLOSING)))]
+             (with-redefs-fn
+               {#'gui/create-ui #(reset! ui (create-ui))
+                #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
+                #'gui/show-toast! (fn [_ _])
+                #'gui/choose-object! (fn [_ entries]
+                                       (swap! choices conj entries)
+                                       0)}
+               (fn []
+                 (try
+                   (main/init-app)
+                   (.setText (:name-f @ui) "Visningsobjekt")
+                   (.doClick (:save-btn @ui))
+                   (.doClick (:visited-cb @ui))
+                   (.doClick (:archived-cb @ui))
+                   (gui/restore-viewing! (:viewing @ui) "2030-05-12T15:30")
+                   (doseq [listener (.getActionListeners @timer)]
+                     (.actionPerformed listener nil))
+                   (is (= {:visited? true :archived? true :viewing-at "2030-05-12T15:30"}
+                          (select-keys (first (store/load-objects))
+                                       [:visited? :archived? :viewing-at])))
+                   (is (= "Inga synliga objekt"
+                          (.getText (.getItem (:objects-menu @ui) 0))))
+                   (.doClick (:show-archived-item @ui))
+                   (is (.contains (.getText (.getItem (:objects-menu @ui) 0))
+                                  "Visningsobjekt"))
+                   (close!)
+                   (main/init-app)
+                   (is (= 1 (count @choices)))
+                   (is (.isSelected (:visited-cb @ui)))
+                   (is (.isSelected (:archived-cb @ui)))
+                   (is (= "2030-05-12T15:30" (gui/viewing-value (:viewing @ui))))
+                   (.doClick (:new-object-item @ui))
+                   (is (not (.isSelected (:visited-cb @ui))))
+                   (is (not (.isSelected (:archived-cb @ui))))
+                   (is (nil? (gui/viewing-value (:viewing @ui))))
+                   (finally
+                     (when (some-> @ui :frame .isDisplayable)
+                       (close!)))))))))))))
+
+(deftest invalid-viewing-time-is-not-saved
+  (when-not (GraphicsEnvironment/isHeadless)
+    (let [original-zone (TimeZone/getDefault)]
+      (try
+        (TimeZone/setDefault (TimeZone/getTimeZone "Europe/Stockholm"))
+        (with-temp-storage
+          (fn []
+            (SwingUtilities/invokeAndWait
+             (bound-fn []
+               (let [create-ui gui/create-ui
+                     ui (atom nil)
+                     timer (atom nil)
+                     errors (atom [])
+                     close! #(let [frame (:frame @ui)]
+                               (.dispatchEvent frame
+                                               (WindowEvent. frame WindowEvent/WINDOW_CLOSING)))]
+                 (with-redefs-fn
+                   {#'gui/create-ui #(reset! ui (create-ui))
+                    #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
+                    #'gui/show-toast! (fn [_ _])
+                    #'gui/show-error! (fn [_ title message] (swap! errors conj [title message]))
+                    #'main/confirm-save! (constantly JOptionPane/NO_OPTION)}
+                   (fn []
+                     (try
+                       (main/init-app)
+                       (.setText (:name-f @ui) "Test")
+                       (.doClick (:save-btn @ui))
+                       (gui/restore-viewing! (:viewing @ui) "2030-03-30T02:30")
+                       (.setValue (get-in @ui [:viewing :date])
+                                  (Date/from (.toInstant (.atZone
+                                                          (LocalDateTime/parse "2030-03-31T12:00")
+                                                          (ZoneId/systemDefault)))))
+                       (is (= "2030-03-31T02:30" (gui/viewing-value (:viewing @ui))))
+                       (dotimes [_ 2]
+                         (doseq [listener (.getActionListeners @timer)]
+                           (.actionPerformed listener nil)))
+                       (is (= 1 (count @errors)))
+                       (is (= "Ogiltig visningstid" (ffirst @errors)))
+                       (is (nil? (:viewing-at (first (store/load-objects)))))
+                       (finally
+                         (when (some-> @ui :frame .isDisplayable)
+                           (close!)))))))))))
+        (finally (TimeZone/setDefault original-zone))))))
+
 (deftest expanded-comment-edits-autosave-and-survive-restart
   (when-not (GraphicsEnvironment/isHeadless)
     (with-temp-storage
@@ -208,7 +307,7 @@
              (let [create-ui gui/create-ui
                    current-ui (atom nil)
                    timer (atom nil)
-                   selected-file (atom file)
+                   selected-files (atom [file])
                    errors (atom [])
                    close! (fn []
                             (let [frame (:frame @current-ui)]
@@ -217,7 +316,7 @@
                (with-redefs-fn
                  {#'gui/create-ui #(reset! current-ui (create-ui))
                   #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
-                  #'gui/choose-image! (fn [_] @selected-file)
+                  #'gui/choose-images! (fn [_] @selected-files)
                   #'gui/show-toast! (fn [_ _])
                   #'gui/show-error! (fn [_ title message]
                                       (swap! errors conj [title message]))
@@ -243,27 +342,27 @@
                                                         (quot (.getWidth view) 2)
                                                         (quot (.getHeight view) 2)))))
                            (finally (.dispose graphics))))
-                       (reset! selected-file invalid-file)
+                       (reset! selected-files [invalid-file])
                        (.doClick (:select-btn image-ui))
                        (is (= 1 (count @errors)))
                        (is (some? @(:picture image-ui)))
                        (.doClick (:save-btn @current-ui))
                        (is (= @(:data image-ui)
-                              (:image-data (first (store/load-objects)))))
+                              (:images (first (store/load-objects)))))
                        (.doClick (:remove-btn image-ui))
                        (doseq [listener (.getActionListeners @timer)]
                          (.actionPerformed listener nil))
-                       (reset! selected-file file)
+                       (reset! selected-files [file])
                        (.doClick (:select-btn image-ui))
                        (doseq [listener (.getActionListeners @timer)]
                          (.actionPerformed listener nil))
                        (is (= @(:data image-ui)
-                              (:image-data (first (store/load-objects))))))
+                              (:images (first (store/load-objects))))))
                      (close!)
                      (.delete file)
                      (main/init-app)
                      (.doClick (:new-object-item @current-ui))
-                     (is (nil? @(get-in @current-ui [:image :data])))
+                     (is (empty? @(get-in @current-ui [:image :data])))
                      (.setText (:name-f @current-ui) "Andra objektet")
                      (.doClick (:save-btn @current-ui))
                      (.doClick (.getItem (:objects-menu @current-ui) 0))
@@ -294,14 +393,182 @@
                        (.doClick (:remove-btn image-ui))
                        (doseq [listener (.getActionListeners @timer)]
                          (.actionPerformed listener nil))
-                       (is (nil? (:image-data (first (store/load-objects)))))
+                       (is (empty? (:images (first (store/load-objects)))))
                        (is (not (.isEnabled (:preview-btn image-ui)))))
                      (close!)
                      (main/init-app)
-                     (is (nil? @(get-in @current-ui [:image :data])))
+                     (is (empty? @(get-in @current-ui [:image :data])))
                      (finally
                        (when (some-> @current-ui :frame .isDisplayable)
                          (close!))))))))))))))
+
+(deftest multiple-images-migrate-browse-remove-and-survive-restart
+  (when-not (GraphicsEnvironment/isHeadless)
+    (with-temp-storage
+      (fn []
+        (let [directory (.getParentFile (.getParentFile store/settings-file))
+              files (mapv #(io/file directory (str "gallery-" % ".png")) (range 3))
+              colors [Color/RED Color/GREEN Color/BLUE]
+              invalid (io/file directory "gallery-invalid.png")]
+          (doseq [[file color] (map vector files colors)]
+            (let [picture (BufferedImage. 30 30 BufferedImage/TYPE_INT_RGB)
+                  graphics (.createGraphics picture)]
+              (try
+                (.setColor graphics color)
+                (.fillRect graphics 0 0 30 30)
+                (finally (.dispose graphics)))
+              (ImageIO/write picture "png" file)))
+          (spit invalid "invalid image")
+          (let [encoded (mapv image/read-image-file files)]
+            (store/save-object! {:name "Äldre objekt" :image-data (first encoded)})
+            (SwingUtilities/invokeAndWait
+             (bound-fn []
+               (let [create-ui gui/create-ui
+                     ui (atom nil)
+                     timer (atom nil)
+                     selected (atom nil)
+                     errors (atom [])
+                     close! #(let [frame (:frame @ui)]
+                               (.dispatchEvent frame
+                                               (WindowEvent. frame WindowEvent/WINDOW_CLOSING)))
+                     autosave! #(doseq [listener (.getActionListeners @timer)]
+                                  (.actionPerformed listener nil))]
+                 (with-redefs-fn
+                   {#'gui/create-ui #(reset! ui (create-ui))
+                    #'main/create-autosave-timer #(reset! timer (Timer. 60000 nil))
+                    #'gui/choose-images! (fn [_] @selected)
+                    #'gui/show-toast! (fn [_ _])
+                    #'gui/show-error! (fn [_ title message] (swap! errors conj [title message]))
+                    #'main/confirm-save! (constantly JOptionPane/YES_OPTION)}
+                   (fn []
+                     (try
+                       (main/init-app)
+                       (let [gallery (:image @ui)]
+                         (is (= [(first encoded)] @(:data gallery)))
+                         (is (= 0xff0000 (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture gallery) 0 0))))
+                         (.setText (:address-f @ui) "Ny adress")
+                         (autosave!)
+                         (is (= [(first encoded)] (:images (first (store/load-objects)))))
+                         (is (not (contains? (first (store/load-objects)) :image-data)))
+                         (reset! selected [(second files) invalid (last files)])
+                         (.doClick (:select-btn gallery))
+                         (is (= [(first encoded)] @(:data gallery)))
+                         (is (= 1 (count @errors)))
+                         (is (.contains (second (first @errors)) "gallery-invalid.png"))
+                         (reset! selected [(second files) (last files)])
+                         (.doClick (:select-btn gallery))
+                         (is (= encoded @(:data gallery)))
+                         (is (.contains (.getText (:count-label gallery)) "3 bilder"))
+                         (autosave!)
+                         (is (= encoded (:images (first (store/load-objects)))))
+                         (let [failure (atom nil)
+                               closer
+                               (Timer.
+                                50
+                                (reify java.awt.event.ActionListener
+                                  (actionPerformed [_ _]
+                                    (let [dialog (first
+                                                  (filter #(and (instance? JDialog %)
+                                                                (.isShowing ^JDialog %))
+                                                          (.getOwnedWindows (:frame @ui))))]
+                                      (try
+                                        (let [content (.getContentPane ^JDialog dialog)
+                                              all (tree-seq #(instance? Container %)
+                                                            #(seq (.getComponents ^Container %))
+                                                            content)
+                                              button (fn [text]
+                                                       (first (filter #(and (instance? JButton %)
+                                                                            (= text (.getText ^JButton %)))
+                                                                      all)))
+                                              labels #(set (map (fn [^javax.swing.JLabel label]
+                                                                  (.getText label))
+                                                                (filter (fn [x] (instance? javax.swing.JLabel x))
+                                                                        all)))
+                                              view (.getLayoutComponent ^BorderLayout (.getLayout content)
+                                                                        BorderLayout/CENTER)
+                                              rendered-color
+                                              (fn []
+                                                (let [rendered (BufferedImage. (.getWidth view) (.getHeight view)
+                                                                               BufferedImage/TYPE_INT_RGB)
+                                                      graphics (.createGraphics rendered)]
+                                                  (try (.paint view graphics)
+                                                       (finally (.dispose graphics)))
+                                                  (bit-and 0xffffff
+                                                           (.getRGB rendered
+                                                                    (quot (.getWidth view) 2)
+                                                                    (quot (.getHeight view) 2)))))]
+                                          (is (contains? (labels) "Bild 1 av 3"))
+                                          (is (not (.isEnabled ^JButton (button "Föregående"))))
+                                          (is (= 0xff0000 (rendered-color)))
+                                          (.doClick ^JButton (button "Nästa"))
+                                          (is (contains? (labels) "Bild 2 av 3"))
+                                          (is (= 0x00ff00 (rendered-color)))
+                                          (.actionPerformed
+                                           (.get (.getActionMap (.getRootPane ^JDialog dialog))
+                                                 "next-image")
+                                           (java.awt.event.ActionEvent.
+                                            dialog java.awt.event.ActionEvent/ACTION_PERFORMED "next-image"))
+                                          (is (= 0x0000ff (rendered-color)))
+                                          (.doClick ^JButton (button "Föregående"))
+                                          (.doClick ^JButton (button "Ta bort bilden"))
+                                          (is (= [(first encoded) (last encoded)] @(:data gallery)))
+                                          (is (contains? (labels) "Bild 2 av 2"))
+                                          (is (= 0x0000ff (rendered-color)))
+                                          (.doClick ^JButton (button "Stäng")))
+                                        (catch Throwable e (reset! failure e))
+                                        (finally (.dispose ^JDialog dialog)))))))]
+                           (.setRepeats closer false)
+                           (.start closer)
+                           (.doClick (:preview-btn gallery))
+                           (is (nil? @failure) (str @failure)))
+                         (is (= 0xff0000 (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture gallery) 0 0))))
+                         (.doClick (:remove-btn gallery))
+                         (is (= [(last encoded)] @(:data gallery)))
+                         (is (= 0x0000ff (bit-and 0xffffff (.getRGB ^BufferedImage @(:picture gallery) 0 0))))
+                         (let [failure (atom nil)
+                               remove-last
+                               (Timer.
+                                50
+                                (reify java.awt.event.ActionListener
+                                  (actionPerformed [_ _]
+                                    (let [dialog (first
+                                                  (filter #(and (instance? JDialog %)
+                                                                (.isShowing ^JDialog %))
+                                                          (.getOwnedWindows (:frame @ui))))]
+                                      (try
+                                        (let [button (first
+                                                      (filter #(and (instance? JButton %)
+                                                                    (= "Ta bort bilden" (.getText ^JButton %)))
+                                                              (tree-seq #(instance? Container %)
+                                                                        #(seq (.getComponents ^Container %))
+                                                                        (.getContentPane ^JDialog dialog))))]
+                                          (.doClick ^JButton button)
+                                          (is (not (.isDisplayable ^JDialog dialog))))
+                                        (catch Throwable e (reset! failure e))
+                                        (finally (.dispose ^JDialog dialog)))))))]
+                           (.setRepeats remove-last false)
+                           (.start remove-last)
+                           (.doClick (:preview-btn gallery))
+                           (is (nil? @failure) (str @failure)))
+                         (is (empty? @(:data gallery)))
+                         (is (not (.isEnabled (:preview-btn gallery))))
+                         (reset! selected (vec (repeat 17 (last files))))
+                         (.doClick (:select-btn gallery))
+                         (is (= 17 (count @(:data gallery))))
+                         (is (.contains (.getText (:count-label gallery)) "17 bilder"))
+                         (autosave!)
+                         (is (= (vec (repeat 17 (last encoded)))
+                                (:images (first (store/load-objects))))))
+                       (close!)
+                       (doseq [file files] (.delete file))
+                       (main/init-app)
+                       (is (= (vec (repeat 17 (last encoded))) @(get-in @ui [:image :data])))
+                       (is (= 0x0000ff
+                              (bit-and 0xffffff
+                                       (.getRGB ^BufferedImage @(get-in @ui [:image :picture]) 0 0))))
+                       (finally
+                         (when (some-> @ui :frame .isDisplayable)
+                           (close!)))))))))))))))
 
 (deftest save-button-and-close-confirmation-persist-across-restarts
   (if (GraphicsEnvironment/isHeadless)
