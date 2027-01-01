@@ -3,6 +3,7 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 ### Added
+- Sökfönster för sparade objekt, inklusive arkiverade objekt.
 - Flera bilder per objekt, med omslagsbild och bläddring i bildförhandsvisningen.
 - Valfri visningsstatus, datum och tid samt arkivering av bostadsobjekt.
 - Objektlistan visar besökta och kommande visningar och kan visa arkiverade objekt.

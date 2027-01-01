@@ -4,6 +4,7 @@
             [storage :as store]
             [gui :as gui]
             [kalp :as kalp]
+            [object-search :as object-search]
             [clojure.string :as str])
   (:import [java.awt.event WindowAdapter]
            [java.io IOException]
@@ -437,6 +438,7 @@
         save-btn         (:save-btn ui)
         delete-btn       (:delete-btn ui)
         new-object-item  (:new-object-item ui)
+        search-object-item (:search-object-item ui)
         about-item       (:about-item ui)
         rate-slider      (:rate-slider ui)
         rate-label       (:rate-label ui)
@@ -449,109 +451,119 @@
         failed-autosave-state (atom nil)
         autosave-timer   (create-autosave-timer)]
     (restore-kalp-settings! ui kalp-settings)
-    (letfn [(activate-object! [object label persisted-object]
-              (cond
-                (not (gui/valid-viewing-value? (:viewing-at object)))
-                (gui/show-error! frame "Ogiltigt visningsdatum"
-                                 "Objektet kan inte öppnas eftersom dess sparade visningsdatum eller tid är ogiltig.")
+    (letfn [(activate-object!
+              ([object label persisted-object]
+               (activate-object! object label persisted-object frame))
+              ([object label persisted-object owner]
+               (cond
+                 (not (gui/valid-viewing-value? (:viewing-at object)))
+                 (gui/show-error! owner "Ogiltigt visningsdatum"
+                                  "Objektet kan inte öppnas eftersom dess sparade visningsdatum eller tid är ogiltig.")
 
-                (and (contains? object :images) (not (vector? (:images object))))
-                (gui/show-error! frame "Ogiltiga bilddata"
-                                 "Objektet kan inte öppnas eftersom dess bildlista är ogiltig.")
+                 (and (contains? object :images) (not (vector? (:images object))))
+                 (gui/show-error! owner "Ogiltiga bilddata"
+                                  "Objektet kan inte öppnas eftersom dess bildlista är ogiltig.")
 
-                :else
-                (let [autosave-running? (.isRunning autosave-timer)]
-                  (.stop autosave-timer)
-                  (try
-                    (restore-object! ui (merge (dissoc new-object :images) object))
-                    (gui/show-current-object! ui label)
-                    (reset! saved-object persisted-object)
-                    (reset! failed-autosave-state nil)
-                    (.setEnabled delete-btn (some? persisted-object))
-                    (reset! saved-state (editable-state ui))
-                    (finally
-                      (when autosave-running?
-                        (.start autosave-timer)))))))
-            (save-current! [automatic?]
-              (let [state (editable-state ui)
-                    object-name (str/trim (:name state))]
-                (cond
-                  (and automatic?
-                       (or (nil? @saved-object)
-                           (= state @saved-state)
-                           (= state @failed-autosave-state)))
-                  false
+                 :else
+                 (let [autosave-running? (.isRunning autosave-timer)]
+                   (.stop autosave-timer)
+                   (try
+                     (restore-object! (update ui :image #(when % (assoc % :frame owner)))
+                                      (merge (dissoc new-object :images) object))
+                     (gui/show-current-object! ui label)
+                     (reset! saved-object persisted-object)
+                     (reset! failed-autosave-state nil)
+                     (.setEnabled delete-btn (some? persisted-object))
+                     (reset! saved-state (editable-state ui))
+                     (finally
+                       (when autosave-running?
+                         (.start autosave-timer))))))))
+            (save-current!
+              ([automatic?] (save-current! automatic? frame))
+              ([automatic? owner]
+               (let [state (editable-state ui)
+                     object-name (str/trim (:name state))]
+                 (cond
+                   (and automatic?
+                        (or (nil? @saved-object)
+                            (= state @saved-state)
+                            (= state @failed-autosave-state)))
+                   false
 
-                  (str/blank? object-name)
-                  (when-not automatic?
-                    (gui/show-error! frame "Objektnamn saknas"
-                                     "Ange ett namn för objektet innan du sparar det.")
-                    (.requestFocusInWindow (:name-f ui))
-                    false)
+                   (str/blank? object-name)
+                   (when-not automatic?
+                     (gui/show-error! owner "Objektnamn saknas"
+                                      "Ange ett namn för objektet innan du sparar det.")
+                     (.requestFocusInWindow (:name-f ui))
+                     false)
 
-                  (not (gui/valid-viewing-value? (:viewing-at state)))
-                  (do
-                    (when-not (and automatic? (= state @failed-autosave-state))
-                      (gui/show-error! frame "Ogiltig visningstid"
-                                       "Den valda tiden finns inte på grund av sommartidsomställningen. Välj en annan tid."))
-                    (when automatic? (reset! failed-autosave-state state))
-                    false)
+                   (not (gui/valid-viewing-value? (:viewing-at state)))
+                   (do
+                     (when-not (and automatic? (= state @failed-autosave-state))
+                       (gui/show-error! owner "Ogiltig visningstid"
+                                        "Den valda tiden finns inte på grund av sommartidsomställningen. Välj en annan tid."))
+                     (when automatic? (reset! failed-autosave-state state))
+                     false)
 
-                  :else
-                  (let [calculation (calculate-ui! ui)
-                        object (dissoc (merge @saved-object
-                                              (object-from-ui ui calculation)
-                                              {:name object-name})
-                                       :image-data)]
-                    (when-not calculation
-                      (.setText (:results ui) ""))
-                    (try
-                      (let [saved-objects (if-let [opened-object @saved-object]
-                                            (store/replace-object! opened-object object)
-                                            (store/save-object! object))]
-                        (gui/show-link! (:listing-link ui) (:listing-url object))
-                        (gui/show-current-object! ui object-name)
-                        (reset! saved-object object)
-                        (.setEnabled delete-btn true)
-                        (reset! saved-state state)
-                        (reset! failed-autosave-state nil)
-                        (reset! current-objects saved-objects)
-                        (refresh-objects-menu!
-                         objects-menu saved-objects switch-object! show-archived-item)
-                        (when-not automatic?
-                          (gui/show-toast! frame "Sparat!"))
-                        true)
-                      (catch IOException e
-                        (reset! failed-autosave-state state)
-                        (show-storage-error! frame
-                                             (if automatic?
-                                               "Kunde inte autospara objektet"
-                                               "Kunde inte spara objektet")
-                                             e)
-                        false))))))
-            (may-leave-current? []
-              (if (= @saved-state (editable-state ui))
-                true
-                (let [autosave-running? (.isRunning autosave-timer)]
-                  (.stop autosave-timer)
-                  (try
-                    (let [choice (confirm-save! frame)]
-                      (cond
-                        (= choice JOptionPane/YES_OPTION) (save-current! false)
-                        (= choice JOptionPane/NO_OPTION) true
-                        :else false))
-                    (finally
-                      (when autosave-running?
-                        (.start autosave-timer)))))))
-            (switch-object! [object label]
-              (let [same-object? (= object @saved-object)]
-                (when (may-leave-current?)
-                  (if same-object?
-                    (let [current-object @saved-object]
-                      (activate-object! current-object
-                                        (object-label 0 current-object)
-                                        current-object))
-                    (activate-object! object label object)))))
+                   :else
+                   (let [calculation (calculate-ui! ui)
+                         object (dissoc (merge @saved-object
+                                               (object-from-ui ui calculation)
+                                               {:name object-name})
+                                        :image-data)]
+                     (when-not calculation
+                       (.setText (:results ui) ""))
+                     (try
+                       (let [saved-objects (if-let [opened-object @saved-object]
+                                             (store/replace-object! opened-object object)
+                                             (store/save-object! object))]
+                         (gui/show-link! (:listing-link ui) (:listing-url object))
+                         (gui/show-current-object! ui object-name)
+                         (reset! saved-object object)
+                         (.setEnabled delete-btn true)
+                         (reset! saved-state state)
+                         (reset! failed-autosave-state nil)
+                         (reset! current-objects saved-objects)
+                         (refresh-objects-menu!
+                          objects-menu saved-objects switch-object! show-archived-item)
+                         (when-not automatic?
+                           (gui/show-toast! owner "Sparat!"))
+                         true)
+                       (catch IOException e
+                         (reset! failed-autosave-state state)
+                         (show-storage-error! owner
+                                              (if automatic?
+                                                "Kunde inte autospara objektet"
+                                                "Kunde inte spara objektet")
+                                              e)
+                         false)))))))
+            (may-leave-current?
+              ([] (may-leave-current? frame))
+              ([owner]
+               (if (= @saved-state (editable-state ui))
+                 true
+                 (let [autosave-running? (.isRunning autosave-timer)]
+                   (.stop autosave-timer)
+                   (try
+                     (let [choice (confirm-save! owner)]
+                       (cond
+                         (= choice JOptionPane/YES_OPTION) (save-current! false owner)
+                         (= choice JOptionPane/NO_OPTION) true
+                         :else false))
+                     (finally
+                       (when autosave-running?
+                         (.start autosave-timer))))))))
+            (switch-object!
+              ([object label] (switch-object! object label frame))
+              ([object label owner]
+               (let [same-object? (= object @saved-object)]
+                 (when (may-leave-current? owner)
+                   (if same-object?
+                     (let [current-object @saved-object]
+                       (activate-object! current-object
+                                         (object-label 0 current-object)
+                                         current-object owner))
+                     (activate-object! object label object owner))))))
             (create-new-object! []
               (when (may-leave-current?)
                 (activate-object! new-object "Nytt objekt" nil)))
@@ -646,6 +658,20 @@
        (reify java.awt.event.ActionListener
          (actionPerformed [_ _]
            (create-new-object!))))
+
+      (.addActionListener
+       search-object-item
+       (reify java.awt.event.ActionListener
+         (actionPerformed [_ _]
+           (object-search/show-search!
+            frame #(deref current-objects)
+            (fn [index owner]
+              (if-let [object (get @current-objects index)]
+                (switch-object! object (object-label index object) owner)
+                (do
+                  (gui/show-error! owner "Objektet saknas"
+                                   "Objektet finns inte längre. Sök igen.")
+                  false)))))))
 
       (.addActionListener
        about-item

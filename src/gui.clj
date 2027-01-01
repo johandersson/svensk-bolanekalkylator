@@ -2,8 +2,12 @@
   (:require [calculator :as calc]
             [kalp :as kalp]
             [object-image :as object-image]
+            [ui-style :refer [background surface text-primary text-secondary border-color
+                              blue blue-hover green green-hover red red-hover ui-font
+                              enable-antialiasing! rounded-border shadow-panel rounded-button
+                              style-field! result-label escape-html]]
             [clojure.string :as str])
-  (:import [java.awt BorderLayout Color Cursor Desktop Desktop$Action Dialog$ModalityType Dimension FlowLayout
+  (:import [java.awt BorderLayout Color Desktop Desktop$Action Dialog$ModalityType Dimension FlowLayout
             Font Graphics2D GridLayout Insets Point Rectangle RenderingHints
             Toolkit Window]
            [java.awt.datatransfer StringSelection]
@@ -20,56 +24,12 @@
             JOptionPane JScrollPane JTextArea JTextField SwingConstants JSlider
             JMenuItem KeyStroke UIManager JWindow ListSelectionModel Scrollable
             JSpinner JSpinner$DateEditor SpinnerDateModel Timer WindowConstants JTabbedPane]
-           [javax.swing.border AbstractBorder]
            [javax.swing.event DocumentListener HyperlinkEvent$EventType]
            [javax.swing.filechooser FileNameExtensionFilter]
            [javax.swing.text AbstractDocument DocumentFilter PlainDocument]))
 
-(def background (Color. 246 248 252))
-(def surface Color/WHITE)
-(def text-primary (Color. 24 34 48))
-(def text-secondary (Color. 91 103 120))
-(def border-color (Color. 218 225 234))
-(def blue (Color. 37 99 235))
-(def blue-hover (Color. 29 78 216))
-(def green (Color. 5 150 105))
-(def green-hover (Color. 4 120 87))
-(def red (Color. 220 38 38))
-(def red-hover (Color. 185 28 28))
-(def ui-font "Segoe UI")
 (def comment-max-length 40000)
 (def about-text-width 430)
-
-(defn- enable-antialiasing! [graphics]
-  (.setRenderingHint graphics RenderingHints/KEY_ANTIALIASING
-                     RenderingHints/VALUE_ANTIALIAS_ON))
-
-(defn- rounded-border [color]
-  (proxy [AbstractBorder] []
-    (paintBorder [_ graphics x y width height]
-      (let [graphics-2d (.create ^Graphics2D graphics)]
-        (enable-antialiasing! graphics-2d)
-        (.setColor graphics-2d color)
-        (.drawRoundRect graphics-2d x y (dec width) (dec height) 12 12)
-        (.dispose graphics-2d)))
-    (getBorderInsets [_]
-      (Insets. 9 12 9 12))))
-
-(defn- shadow-panel [layout]
-  (doto
-   (proxy [JPanel] [layout]
-     (paintComponent [graphics]
-       (let [graphics-2d (.create ^Graphics2D graphics)
-             width (.getWidth this)
-             height (.getHeight this)]
-         (enable-antialiasing! graphics-2d)
-         (.setColor graphics-2d (Color. 15 23 42 22))
-         (.fillRoundRect graphics-2d 4 6 (- width 8) (- height 10) 18 18)
-         (.setColor graphics-2d surface)
-         (.fillRoundRect graphics-2d 0 0 (- width 8) (- height 10) 18 18)
-         (.dispose graphics-2d))))
-    (.setOpaque false)
-    (.setBorder (BorderFactory/createEmptyBorder 18 18 22 22))))
 
 (defn- scrollable-panel [layout]
   (proxy [JPanel Scrollable] [layout]
@@ -83,40 +43,6 @@
         (- (.width visible-rect) 24)))
     (getScrollableTracksViewportWidth [] true)
     (getScrollableTracksViewportHeight [] false)))
-
-(defn- rounded-button [text color hover-color]
-  (doto
-   (proxy [JButton] [text]
-     (paintComponent [graphics]
-       (let [graphics-2d (.create ^Graphics2D graphics)
-             model (.getModel this)
-             fill-color (cond
-                          (not (.isEnabled this)) (Color. 148 163 184)
-                          (or (.isPressed model) (.isRollover model)) hover-color
-                          :else color)]
-         (.setFont graphics-2d (.getFont this))
-         (let [metrics (.getFontMetrics graphics-2d)
-               text-x (/ (- (.getWidth this) (.stringWidth metrics text)) 2)
-               text-y (+ (/ (- (.getHeight this) (.getHeight metrics)) 2)
-                         (.getAscent metrics))]
-           (enable-antialiasing! graphics-2d)
-           (.setColor graphics-2d fill-color)
-           (.fillRoundRect graphics-2d 0 0 (.getWidth this) (.getHeight this) 14 14)
-           (.setColor graphics-2d Color/WHITE)
-           (.drawString graphics-2d text (int text-x) (int text-y)))
-         (.dispose graphics-2d))))
-    (.setFont (Font. ui-font Font/BOLD 14))
-    (.setPreferredSize (Dimension. 160 42))
-    (.setContentAreaFilled false)
-    (.setBorderPainted false)
-    (.setFocusPainted false)
-    (.setCursor (Cursor/getPredefinedCursor Cursor/HAND_CURSOR))))
-
-(defn- style-field! [field]
-  (.setFont field (Font. ui-font Font/PLAIN 14))
-  (.setForeground field text-primary)
-  (.setBackground field surface)
-  (.setBorder field (rounded-border border-color)))
 
 (defn limit-text-length! [field max-length]
   (let [document ^AbstractDocument (.getDocument field)]
@@ -242,9 +168,6 @@
     (.setMinimumSize dialog (Dimension. 400 300))
     (.setLocationRelativeTo dialog frame)
     dialog))
-
-(defn- escape-html [value]
-  (str/escape value {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;"}))
 
 (defn- web-uri [address]
   (let [address (str/trim address)
@@ -592,7 +515,7 @@
          "ersätter inte bankens kreditprövning.")]
    ["Spara och hantera objekt"
     (str "Spara flera bostäder med namn, adress, kommentar, annonslänk och bilder. "
-         "Öppna, uppdatera eller radera objekt via menyn; ändringar i ett "
+         "Sök, öppna, uppdatera eller radera objekt via menyn; ändringar i ett "
          "öppnat objekt sparas automatiskt. Markera visningar och arkivera "
          "objekt som du vill dölja. Öppna kommentaren i ett större "
          "fönster för att läsa och redigera längre texter.")]
@@ -633,11 +556,6 @@
                     false))]
     (when copied?
       (show-toast! owner "Sparad till urklipp!"))))
-
-(defn- result-label [text size bold? color]
-  (doto (JLabel. text)
-    (.setFont (Font. ui-font (if bold? Font/BOLD Font/PLAIN) size))
-    (.setForeground color)))
 
 (defn- result-section [title-text rows]
   (let [panel (shadow-panel (BorderLayout. 0 12))
@@ -1242,6 +1160,7 @@
         menu-bar (JMenuBar.)
         file-menu (JMenu. "File")
         new-object-item (JMenuItem. "Nytt objekt")
+        search-object-item (JMenuItem. "Sök objekt")
         objects-menu (JMenu. "Objekt")
         show-archived-item (JCheckBoxMenuItem. "Visa arkiverade")
         help-menu (JMenu. "Hjälp")
@@ -1282,6 +1201,7 @@
     (.setMinimumSize frame (Dimension. 820 820))
     (.setLocationRelativeTo frame nil)
     (.add file-menu new-object-item)
+    (.add file-menu search-object-item)
     (.addSeparator file-menu)
     (.add file-menu objects-menu)
     (.add menu-bar file-menu)
@@ -1445,7 +1365,8 @@
      :image image-ui
      :maximum-cost-btn maximum-cost-btn :save-btn save-btn
      :delete-btn delete-btn
-     :new-object-item new-object-item :objects-menu objects-menu
+     :new-object-item new-object-item :search-object-item search-object-item
+     :objects-menu objects-menu
      :show-archived-item show-archived-item
      :about-item about-item
      :name-f name-f :address-f address-f :comment-f comment-f

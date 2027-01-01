@@ -6,13 +6,13 @@
             [object-image :as image]
             [storage :as store])
   (:import [java.awt BorderLayout Color Container GraphicsEnvironment]
-           [java.awt.event WindowEvent]
+           [java.awt.event MouseEvent WindowEvent]
            [java.awt.image BufferedImage]
            [java.io IOException]
            [java.time LocalDateTime ZoneId]
            [java.util Date TimeZone]
            [javax.imageio ImageIO]
-           [javax.swing JButton JDialog JOptionPane SwingUtilities Timer WindowConstants]))
+           [javax.swing JButton JDialog JList JOptionPane JTextField SwingUtilities Timer WindowConstants]))
 
 (defn- with-temp-storage [test-fn]
   (let [directory (java.nio.file.Files/createTempDirectory
@@ -170,6 +170,106 @@
         (store/save-object! saved)
         (is (thrown? IOException (store/delete-object! {:name "Saknas"})))
         (is (= [saved] (store/load-objects)))))))
+
+(deftest search-opens-archived-objects-and-respects-unsaved-changes
+  (when-not (GraphicsEnvironment/isHeadless)
+    (with-temp-storage
+      (fn []
+        (let [first-object {:name "Första" :address "Gammal adress"}
+              archived-object {:name "Arkivbostad" :archived? true
+                               :comment "Hittas på unikt sökord"}]
+          (store/save-object! first-object)
+          (store/save-object! archived-object)
+          (SwingUtilities/invokeAndWait
+           (bound-fn []
+             (let [create-ui gui/create-ui
+                   ui (atom nil)
+                   autosave (atom nil)
+                   answer (atom JOptionPane/CANCEL_OPTION)
+                   confirmations (atom [])
+                   failures (atom [])
+                   errors (atom [])
+                   close! #(let [frame (:frame @ui)]
+                             (.dispatchEvent frame
+                                             (WindowEvent. frame WindowEvent/WINDOW_CLOSING)))
+                   run-search!
+                   (fn [action]
+                     (let [timer (Timer.
+                                  50
+                                  (reify java.awt.event.ActionListener
+                                    (actionPerformed [_ _]
+                                      (let [dialog (first
+                                                    (filter #(and (instance? JDialog %)
+                                                                  (.isShowing ^JDialog %))
+                                                            (.getOwnedWindows (:frame @ui))))]
+                                        (try
+                                          (let [all (tree-seq #(instance? Container %)
+                                                              #(seq (.getComponents ^Container %))
+                                                              (.getContentPane ^JDialog dialog))
+                                                field (first (filter #(instance? JTextField %) all))
+                                                results (first (filter #(instance? JList %) all))]
+                                            (action dialog field results))
+                                          (catch Throwable e (swap! failures conj e))
+                                          (finally (.dispose ^JDialog dialog)))))))]
+                       (.setRepeats timer false)
+                       (.start timer)
+                       (.doClick (:search-object-item @ui))))
+                   click-result!
+                   (fn [^JList results]
+                     (let [bounds (.getCellBounds results 0 0)]
+                       (.dispatchEvent
+                        results
+                        (MouseEvent. results MouseEvent/MOUSE_CLICKED
+                                     (System/currentTimeMillis) 0
+                                     (+ (.x bounds) 5) (+ (.y bounds) 5) 1 false))))]
+               (with-redefs-fn
+                 {#'gui/create-ui #(reset! ui (create-ui))
+                  #'main/create-autosave-timer #(reset! autosave (Timer. 60000 nil))
+                  #'gui/choose-object! (fn [_ _] 0)
+                  #'gui/show-toast! (fn [_ _])
+                  #'gui/show-error! (fn [owner title message] (swap! errors conj [owner title message]))
+                  #'main/confirm-save! (fn [owner] (swap! confirmations conj owner) @answer)}
+                 (fn []
+                   (try
+                     (main/init-app)
+                     (.setText (:name-f @ui) "Osparat namn")
+                     (run-search!
+                      (fn [dialog field results]
+                        (.setText ^JTextField field "unikt sökord")
+                        (is (= 1 (.getSize (.getModel ^JList results))))
+                        (click-result! results)
+                        (is (.isShowing ^JDialog dialog))
+                        (is (= "Osparat namn" (.getText (:name-f @ui))))
+                        (is (identical? dialog (first @confirmations)))
+                        (reset! answer JOptionPane/YES_OPTION)
+                        (with-redefs [store/replace-object!
+                                      (fn [_ _] (throw (IOException. "Skrivfel")))]
+                          (click-result! results))
+                        (is (.isShowing ^JDialog dialog))
+                        (is (= "Osparat namn" (.getText (:name-f @ui))))
+                        (is (identical? dialog (ffirst @errors)))
+                        (is (= "Kunde inte spara objektet" (second (first @errors))))
+                        (reset! answer JOptionPane/NO_OPTION)
+                        (click-result! results)))
+                     (is (= "Arkivbostad" (.getText (:name-f @ui))))
+                     (is (.isSelected (:archived-cb @ui)))
+                     (is (= first-object (first (store/load-objects))))
+                     (.setText (:address-f @ui) "Autosparad adress")
+                     (run-search!
+                      (fn [_ field results]
+                        (.setText ^JTextField field "Arkivbostad")
+                        (doseq [listener (.getActionListeners @autosave)]
+                          (.actionPerformed listener nil))
+                        (click-result! results)))
+                     (is (= "Autosparad adress" (.getText (:address-f @ui))))
+                     (is (= "Autosparad adress" (:address (second (store/load-objects)))))
+                     (is (= 3 (count @confirmations)))
+                     (is (= 1 (count @errors)))
+                     (is (empty? @failures) (str @failures))
+                     (finally
+                       (when (some-> @ui :frame .isDisplayable)
+                         (reset! answer JOptionPane/NO_OPTION)
+                         (close!))))))))))))))
 
 (deftest duplicate-names-do-not-overwrite-objects
   (with-temp-storage
