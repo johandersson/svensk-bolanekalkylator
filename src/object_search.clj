@@ -1,12 +1,14 @@
 (ns object-search
   (:require [clojure.string :as str]
-            [ui-style :as style])
+            [ui-style :as style]
+            [ui-viewing :as viewing])
   (:import [java.awt BorderLayout Color Dimension FlowLayout GridLayout]
            [java.awt.event KeyEvent MouseAdapter WindowAdapter]
            [java.math BigInteger]
            [java.text NumberFormat]
+           [java.time LocalDateTime]
            [java.util Locale]
-           [javax.swing AbstractAction BorderFactory DefaultListModel JComponent JDialog
+           [javax.swing AbstractAction BorderFactory JCheckBox DefaultListModel JComponent JDialog
             JList JPanel JScrollPane JTextField KeyStroke ListCellRenderer ListSelectionModel
             WindowConstants]
            [javax.swing.event DocumentListener ListSelectionListener]))
@@ -50,15 +52,24 @@
                           "inte varit på visning")
                         (if (:archived? object) "arkiverad" "aktivt objekt")])))))
 
-(defn search-objects [objects query]
-  (let [terms (re-seq #"\S+" (normalize (str/trim query)))]
-    (->> objects
-         (keep-indexed (fn [index object]
-                         (let [text (when (seq terms) (search-text object))]
-                           (when (or (empty? terms)
-                                     (every? #(str/includes? text %) terms))
-                             {:index index :object object}))))
-         vec)))
+(defn search-objects
+  ([objects query]
+   (search-objects objects query false (LocalDateTime/now)))
+  ([objects query upcoming-only? now]
+   (let [terms (re-seq #"\S+" (normalize (str/trim query)))]
+     (->> objects
+          (keep-indexed (fn [index object]
+                          (let [text (when (seq terms) (search-text object))
+                                date (:viewing-at object)]
+                            (when (and (or (empty? terms)
+                                           (every? #(str/includes? text %) terms))
+                                       (or (not upcoming-only?)
+                                           (and date
+                                                (viewing/valid-viewing-value? date)
+                                                (.isAfter (LocalDateTime/parse date viewing/viewing-format)
+                                                          now))))
+                              {:index index :object object}))))
+          vec))))
 
 (defn- display-text [value]
   (-> (str (or value ""))
@@ -145,6 +156,8 @@
         input-panel (JPanel. (BorderLayout. 0 5))
         input-label (style/result-label "Sökord" 13 true style/text-primary)
         search-field (JTextField.)
+        upcoming-only (JCheckBox. "Endast kommande visningar")
+        filter-panel (JPanel. (BorderLayout. 10 0))
         count-label (style/result-label "" 13 true style/text-secondary)
         model (DefaultListModel.)
         results (JList. model)
@@ -157,7 +170,9 @@
                            (when (open-index! (:index entry) dialog)
                              (.dispose dialog))))
         refresh! (fn []
-                   (let [matches (search-objects (objects-fn) (.getText search-field))]
+                   (let [matches (search-objects (objects-fn) (.getText search-field)
+                                                 (.isSelected upcoming-only)
+                                                 (LocalDateTime/now))]
                      (.clear model)
                      (doseq [entry matches]
                        (.addElement model entry))
@@ -175,6 +190,13 @@
     (.setOpaque header false)
     (.setOpaque heading false)
     (.setOpaque input-panel false)
+    (.setOpaque filter-panel false)
+    (.setOpaque upcoming-only false)
+    (.setForeground upcoming-only style/text-primary)
+    (.setToolTipText upcoming-only "Visa bara objekt med ett kommande visningsdatum")
+    (.addActionListener upcoming-only
+                        (reify java.awt.event.ActionListener
+                          (actionPerformed [_ _] (refresh!))))
     (.add heading title)
     (.add heading subtitle)
     (style/style-field! search-field)
@@ -184,7 +206,9 @@
     (.add input-panel search-field BorderLayout/CENTER)
     (.add header heading BorderLayout/NORTH)
     (.add header input-panel BorderLayout/CENTER)
-    (.add header count-label BorderLayout/SOUTH)
+    (.add filter-panel upcoming-only BorderLayout/WEST)
+    (.add filter-panel count-label BorderLayout/EAST)
+    (.add header filter-panel BorderLayout/SOUTH)
     (.setSelectionMode results ListSelectionModel/SINGLE_SELECTION)
     (.setFixedCellHeight results 108)
     (.setBackground results style/surface)
@@ -247,7 +271,8 @@
     (.setLocationRelativeTo dialog frame)
     (refresh!)
     {:dialog dialog :search-field search-field :results results :model model
-     :count-label count-label :open-btn open-btn :close-btn close-btn}))
+     :upcoming-only upcoming-only :count-label count-label
+     :open-btn open-btn :close-btn close-btn}))
 
 (defn show-search! [frame objects-fn open-index!]
   (let [{:keys [dialog]} (create-search-dialog frame objects-fn open-index!)]

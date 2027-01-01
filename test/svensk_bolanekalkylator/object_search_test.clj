@@ -4,6 +4,7 @@
             [object-search :as search])
   (:import [java.awt Container GraphicsEnvironment]
            [java.awt.event MouseEvent]
+           [java.time LocalDateTime]
            [javax.swing JFrame JLabel SwingUtilities Timer]))
 
 (def objects
@@ -46,10 +47,55 @@
     (is (= [1] (matches "false")))
     (is (= [1] (matches "nej")))))
 
+(deftest upcoming-filter-combines-with-search-and-keeps-original-indices
+  (let [now (LocalDateTime/parse "2030-05-12T15:30:00")
+        entries [{:name "Villa gammal" :viewing-at "2030-05-12T15:29"}
+                 {:name "Villa nu" :viewing-at "2030-05-12T15:30"}
+                 {:name "Villa framtid" :viewing-at "2030-05-12T15:31" :archived? true}
+                 {:name "Lägenhet framtid" :viewing-at "2030-05-13T10:00"}
+                 {:name "Villa utan datum"}
+                 {:name "Villa fel" :viewing-at "2030-02-30T12:00"}
+                 {:name "Villa trasig" :viewing-at 42}]
+        indices (fn [query enabled?]
+                  (mapv :index (search/search-objects entries query enabled? now)))]
+    (is (= [2 3] (indices "" true)))
+    (is (= [2] (indices "villa" true)))
+    (is (= [0 1 2 4 5 6] (indices "villa" false)))
+    (is (empty? (indices "saknas" true)))))
+
 (defn components [root]
   (tree-seq #(instance? Container %)
             #(seq (.getComponents ^Container %))
             root))
+
+(deftest upcoming-toggle-updates-results-and-opens-original-object
+  (when-not (GraphicsEnvironment/isHeadless)
+    (SwingUtilities/invokeAndWait
+     (bound-fn []
+       (let [frame (JFrame.)
+             entries [{:name "Villa gammal" :viewing-at "2000-01-01T10:00"}
+                      {:name "Villa framtid" :viewing-at "2099-01-01T10:00" :archived? true}
+                      {:name "Lägenhet framtid" :viewing-at "2099-01-02T10:00"}]
+             opened (atom [])
+             ui (search/create-search-dialog frame (constantly entries)
+                                             (fn [index _] (swap! opened conj index) true))
+             model (:model ui)]
+         (try
+           (is (= 3 (.getSize model)))
+           (.doClick (:upcoming-only ui))
+           (is (= [1 2] (mapv #(:index (.getElementAt model %)) (range (.getSize model)))))
+           (is (= "2 träffar" (.getText (:count-label ui))))
+           (.setText (:search-field ui) "villa")
+           (is (= 1 (.getSize model)))
+           (is (= 1 (:index (.getElementAt model 0))))
+           (.doClick (:upcoming-only ui))
+           (is (= [0 1] (mapv #(:index (.getElementAt model %)) (range (.getSize model)))))
+           (.doClick (:upcoming-only ui))
+           (.doClick (:open-btn ui))
+           (is (= [1] @opened))
+           (finally
+             (.dispose (:dialog ui))
+             (.dispose frame))))))))
 
 (deftest search-window-filters-renders-and-opens-a-clicked-hit
   (when-not (GraphicsEnvironment/isHeadless)

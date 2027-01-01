@@ -26,7 +26,9 @@ Tidigare sparade bilder behålls.
 
 Via **File → Sök objekt** kan du söka i sparade text- och sifferuppgifter,
 även bland arkiverade objekt. Flera sökord kan matcha olika fält. Klicka på en
-träff för att öppna objektet. Själva bilddatan är inte sökbar.
+träff för att öppna objektet. Markera **Endast kommande visningar** för att
+begränsa sökningen till framtida visningsdatum, även för arkiverade objekt.
+Själva bilddatan är inte sökbar.
 
 Markera om du har varit på visning och ange vid behov visningsdatum och tid
 med datum- och tidväljarna. I objektlistan visas en grön bock för besökta
